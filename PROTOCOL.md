@@ -108,7 +108,7 @@ The assistant reads the plotting code and the journal preset, then chooses a sta
 
 ## Step 3: the drafting loop
 
-1. **Render** the figures document with `draft_mode <- TRUE` (RStudio Render button, or ask the assistant when the project's rules allow it). Draft plots go to `drafting/<Figure>/plots/`.
+1. **Render** the figures document with `draft_mode <- TRUE` (RStudio Render button, or ask the assistant when the project's rules allow it). Draft plots go to `drafting/<Figure>/plots/`. A chunk run by hand (Run chunk, or the console) shows the plot as its own code draws it, with a one-time note: the table settings are chosen for the plot's size in the figure, so they, the sizes and the project checks apply only in a render, and nothing is written.
 2. **Build** the next working canvas with `build_figure_canvas("Figure3")`, or ask the assistant. It holds four layers:
    - `plots`: locked; the R plots at their real size.
    - `panel_letters`: generated from the table and the journal preset.

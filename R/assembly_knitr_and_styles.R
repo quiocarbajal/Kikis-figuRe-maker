@@ -11,6 +11,9 @@
 #
 # Every placeholder changes only settings from a fixed, permitted list of
 # appearance settings. Without a table entry, a placeholder changes nothing.
+# Outside a render (chunks run by hand), placeholders change nothing either:
+# table settings are chosen for the figure's width_mm x height_mm, which only
+# a render uses, so the plot is shown as its own code draws it.
 
 # Label of the chunk being rendered (NULL outside knitr).
 current_chunk_label <- function() {
@@ -18,6 +21,22 @@ current_chunk_label <- function() {
     return(NULL)
   }
   knitr::opts_current$get("label")
+}
+
+# TRUE while knitr renders a document; FALSE when chunks are run by hand.
+is_rendering <- function() {
+  isTRUE(getOption("knitr.in.progress"))
+}
+
+# Said once per R session, the first time a placeholder runs outside a render.
+note_drawn_as_written <- function() {
+  if (isTRUE(getOption("figure_assembly.drawn_as_written_noted"))) {
+    return(invisible(FALSE))
+  }
+  options(figure_assembly.drawn_as_written_noted = TRUE)
+  message("Figure assembly: outside a render, plots are drawn as written; ",
+          "panel_specs.tsv settings and sizes apply only when the document is rendered.")
+  invisible(TRUE)
 }
 
 # ---- Theme part of figure_style() --------------------------------------------
@@ -226,9 +245,11 @@ start_figure_assembly <- function(draft_mode = TRUE,
 
   # Reports, labels and plot files (assembly_project_checks.R); findings go to
   # the render log and to this report's file in drafting/project_checks/.
-  project_findings <- run_project_checks_at_render(assembly_directory, draft_mode)
+  # Only during a render: the checks protect what a render writes, and chunks
+  # run by hand write nothing.
+  project_findings <- if (is_rendering()) run_project_checks_at_render(assembly_directory, draft_mode)
 
-  if (!draft_mode) {
+  if (!draft_mode && is_rendering()) {
     # Its messages and its stop reason are also recorded in drafting/project_checks/:
     # from the hidden setup chunk they reach neither the report nor the render log.
     withCallingHandlers(
@@ -262,6 +283,10 @@ start_figure_assembly <- function(draft_mode = TRUE,
   }
 
   figure_pheatmap <- function(..., plot_id = current_chunk_label()) {
+    if (!is_rendering()) {
+      note_drawn_as_written()
+      return(pheatmap::pheatmap(...))
+    }
     pheatmap_arguments <- list(...)
     permitted_arguments <- c(
       heatmap_font_pt = "fontsize", heatmap_row_font_pt = "fontsize_row",
@@ -277,6 +302,10 @@ start_figure_assembly <- function(draft_mode = TRUE,
   }
 
   figure_euler_plot <- function(euler_fit, ..., plot_id = current_chunk_label()) {
+    if (!is_rendering()) {
+      note_drawn_as_written()
+      return(plot(euler_fit, ...))
+    }
     plot_arguments <- list(...)
     set_euler_fontsize <- function(current_setting, font_pt) {
       if (is.na(font_pt) || isFALSE(current_setting)) {
@@ -317,6 +346,10 @@ start_figure_assembly <- function(draft_mode = TRUE,
   }
 
   figure_upset <- function(..., plot_id = current_chunk_label()) {
+    if (!is_rendering()) {
+      note_drawn_as_written()
+      return(UpSetR::upset(...))
+    }
     upset_arguments <- list(...)
     upset_text_scale <- lookup_panel_spec(panel_specs, plot_id, "upset_text_scale", default = NA_real_)
     if (!is.na(upset_text_scale)) upset_arguments$text.scale <- upset_text_scale
@@ -373,6 +406,8 @@ save_plot_legend <- function(plot, legend_path) {
   legend_grob <- legend_grobs[[1]]
   legend_width_mm <- grid::convertWidth(sum(legend_grob$widths), "mm", valueOnly = TRUE)
   legend_height_mm <- grid::convertHeight(sum(legend_grob$heights), "mm", valueOnly = TRUE)
+  # knitr creates the plot folder only after the chunk, so a first render needs it here.
+  dir.create(dirname(legend_path), recursive = TRUE, showWarnings = FALSE)
   previous_device <- grDevices::dev.cur()
   svglite::svglite(legend_path, width = millimetre_to_inch(legend_width_mm),
                    height = millimetre_to_inch(legend_height_mm), fix_text_size = FALSE, bg = "transparent")
@@ -409,6 +444,10 @@ scale_mapped_sizes <- function(plot, size_factor) {
 # `plot + figure_style()` lands here. Registered in the ggplot2 namespace so it
 # works however this file was sourced.
 add_figure_style_to_plot <- function(object, plot, ...) {
+  if (!is_rendering()) {
+    note_drawn_as_written()
+    return(plot)
+  }
   restyled_plot <- apply_permitted_layer_settings(plot, object$panel_specs, object$plot_id)
   restyled_plot <- restyled_plot +
     build_appearance_theme(object$panel_specs, object$plot_id, object$font_family, restyled_plot)
