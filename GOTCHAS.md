@@ -15,4 +15,4 @@ ggplot2 keeps them as a separate legend element (`legend.ticks`), so they stayed
 Something in it uses random numbers, e.g. `eulerr::euler()` layouts, jitter, repelled labels or subsampling. Seed it: `set.seed()` right before, or the function's `seed` argument. The safety check then passes, and draft and final figures match.
 
 ## A chunk that draws several plots gets only its first plot assembled
-Combine them into one plot at the end of the chunk: `gridExtra::grid.arrange()` for Euler plots, `patchwork::wrap_plots()` for ggplot2 plots, and `grid.arrange()` of each pheatmap's `$gtable` (drawn with `silent = TRUE`). Moving the legend to annotations then keeps only the last plot's legend.
+Combine them into one plot at the end of the chunk: `gridExtra::grid.arrange()` for Euler plots, `patchwork::wrap_plots()` for ggplot2 plots, and `grid.arrange()` of each pheatmap's `$gtable` (drawn with `silent = TRUE`). Put the chunk's plotting code inside `figure_combine({ ... })`: without it, each placeholder saves its own plot file, and only the first plot is assembled. Moving the legend to annotations then keeps only the last plot's legend.

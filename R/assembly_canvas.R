@@ -200,7 +200,7 @@ next_working_canvas_path <- function(assembly_directory, figure_name) {
             sprintf("round%d_working.svg", next_round))
 }
 
-# knitr names plot files <fig.path><chunk label>-<n>.svg; the first plot is used.
+# Plot files are named <chunk label>-<n>.svg; the first plot is used.
 plot_file_path <- function(assembly_directory, figure_name, plot_id, draft_mode) {
   plot_folder <- if (draft_mode) "plots" else "final_plots"
   file.path(figure_drafting_directory(assembly_directory, figure_name), plot_folder, paste0(plot_id, "-1.svg"))
@@ -701,7 +701,7 @@ add_plot_to_canvas <- function(plots_layer, plot_svg_path, plot_id, x_mm, y_mm, 
   svglite_group <- xml_find_first(plot_document, "/*/*[local-name()='g'][@class='svglite']")
   if (inherits(svglite_group, "xml_missing")) {
     stop(plot_svg_path, " was not written by svglite (no svglite group found). ",
-         "Check that the chunk uses the svglite device.", call. = FALSE)
+         "The toolkit writes plot files with svglite; render the report again to replace it.", call. = FALSE)
   }
   full_page_background <- xml_find_all(svglite_group, "./*[local-name()='rect'][@width='100%']")
   xml_remove(full_page_background)

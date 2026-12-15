@@ -6,8 +6,23 @@
 #   pheatmap:      figure_pheatmap(...)         (instead of pheatmap(...))
 #   eulerr:        figure_euler_plot(fit, ...)  (instead of plot(fit, ...))
 #   UpSetR:        figure_upset(...)            (instead of upset(...))
-# Plot size and output folder need no placeholder: a knitr option hook sets
-# them from panel_specs.tsv using the chunk label.
+#   several plots combined into one panel: figure_combine({ ... }) around the
+#                  chunk's code (the plots keep their own placeholders)
+# Plot size and output folder need no placeholder: they come from
+# panel_specs.tsv, found by the chunk label.
+#
+# During a render, every figure plot is drawn twice:
+# - The report copy: drawn by knitr exactly as the chunk is written, with the
+#   report's own size, device and display settings. Only this copy is shown
+#   in the report.
+# - The assembly copy: the plot at its panel size (width_mm x height_mm),
+#   restyled from panel_specs.tsv, saved as
+#   drafting/<Figure>/plots/<plot_id>-<n>.svg (final_plots/ in a final render).
+#   Placeholders draw it themselves from the restyled plot. In figure chunks
+#   without a placeholder, a printed plot object (ggplot, Euler, UpSet) is
+#   drawn into it directly, and any other plot (e.g. base R graphics) by a
+#   second knitr device that redraws knitr's recording of the plot at the
+#   panel size (make_assembly_copy_device()).
 #
 # Every placeholder changes only settings from a fixed, permitted list of
 # appearance settings. Without a table entry, a placeholder changes nothing.
@@ -192,8 +207,102 @@ apply_permitted_layer_settings <- function(plot, panel_specs, plot_id) {
   plot
 }
 
+# ---- Assembly copies ---------------------------------------------------------
+
+# Name under which the assembly-copy device is found by knitr (knitr looks up
+# devices it does not know by name, in the environment the document runs in).
+assembly_copy_device_name <- "figure_assembly_copy_device"
+
+# Plot objects that are drawn when printed. In a figure chunk without a
+# placeholder, these are drawn into the assembly copy directly.
+printed_plot_classes <- c("ggplot", "eulergram", "upset")
+
+# A chunk whose code calls one of these placeholders saves its own assembly copy.
+placeholder_call_pattern <- "\\b(figure_style|figure_pheatmap|figure_euler_plot|figure_upset|figure_combine)\\s*\\("
+
+# Panel size in inches. A size missing from the table falls back to the
+# chunk's own size; a missing height with fig.asp set follows the panel width.
+assembly_plot_size_inches <- function(panel_specs, plot_id, chunk_width_inches, chunk_height_inches,
+                                      chunk_aspect_ratio = NULL) {
+  width_mm <- lookup_panel_spec(panel_specs, plot_id, "width_mm", default = NA_real_)
+  height_mm <- lookup_panel_spec(panel_specs, plot_id, "height_mm", default = NA_real_)
+  width_inches <- if (!is.na(width_mm)) millimetre_to_inch(width_mm) else chunk_width_inches
+  height_inches <- if (!is.na(height_mm)) {
+    millimetre_to_inch(height_mm)
+  } else if (is.numeric(chunk_aspect_ratio)) {
+    width_inches * chunk_aspect_ratio
+  } else {
+    chunk_height_inches
+  }
+  c(width = width_inches, height = height_inches)
+}
+
+# Which drawing a placeholder call is part of: "single_plot" (the placeholder
+# saves its own assembly copy), or one of figure_combine()'s two runs:
+# "assembly_run" (it returns the restyled plot) or "report_run" (it returns
+# the plot as written).
+placeholder_run <- function(assembly_state) {
+  assembly_state$placeholder_run %||% "single_plot"
+}
+
+# TRUE in a figure chunk during a render (the option hook set its output prefix).
+is_figure_chunk <- function(assembly_state, plot_id) {
+  !is.null(plot_id) && !is.null(assembly_state$output_prefixes[[plot_id]])
+}
+
+# For a placeholder: the path and size of the chunk's next assembly copy
+# (<plot_id>-1.svg, then -2.svg, ...). Counting them also tells the
+# assembly-copy device that this chunk's plots are already saved.
+next_assembly_copy <- function(assembly_state, panel_specs, plot_id) {
+  plot_number <- (assembly_state$assembly_copy_counts[[plot_id]] %||% 0L) + 1L
+  assembly_state$assembly_copy_counts[[plot_id]] <- plot_number
+  chunk_options <- knitr::opts_current$get()
+  list(path = paste0(assembly_state$output_prefixes[[plot_id]], "-", plot_number, ".svg"),
+       size_inches = assembly_plot_size_inches(panel_specs, plot_id, chunk_options$fig.width,
+                                               chunk_options$fig.height, chunk_options$fig.asp))
+}
+
+# Draws one assembly copy into its SVG file with the same svglite settings the
+# assembly files have always had, then returns to knitr's device.
+draw_assembly_copy <- function(assembly_copy, draw_plot) {
+  dir.create(dirname(assembly_copy$path), recursive = TRUE, showWarnings = FALSE)
+  previous_device <- grDevices::dev.cur()
+  svglite::svglite(assembly_copy$path, width = assembly_copy$size_inches[["width"]],
+                   height = assembly_copy$size_inches[["height"]], fix_text_size = FALSE, bg = "transparent")
+  on.exit({
+    grDevices::dev.off()
+    if (previous_device > 1) grDevices::dev.set(previous_device)
+  }, add = TRUE)
+  draw_plot()
+  invisible(assembly_copy$path)
+}
+
+# Second knitr device of every figure chunk; knitr redraws its recording of
+# each plot into it after saving the report copy. If a placeholder in the
+# chunk has already saved the assembly copy (restyled), the device discards
+# the drawing; otherwise it opens <plot_id>-<n>.svg at the panel size.
+make_assembly_copy_device <- function(panel_specs, assembly_state) {
+  function(filename, width, height, ...) {
+    plot_id <- current_chunk_label()
+    if (!is_figure_chunk(assembly_state, plot_id) || (assembly_state$assembly_copy_counts[[plot_id]] %||% 0L) > 0L) {
+      grDevices::pdf(file = NULL, width = width, height = height)
+      return(invisible(NULL))
+    }
+    plot_number <- str_match(filename, "-([0-9]+)\\.svg$")[, 2]
+    plot_size_inches <- assembly_plot_size_inches(panel_specs, plot_id, width, height,
+                                                  knitr::opts_current$get("fig.asp"))
+    svg_path <- paste0(assembly_state$output_prefixes[[plot_id]], "-", plot_number, ".svg")
+    dir.create(dirname(svg_path), recursive = TRUE, showWarnings = FALSE)
+    svglite::svglite(svg_path, width = plot_size_inches[["width"]], height = plot_size_inches[["height"]],
+                     fix_text_size = FALSE, bg = "transparent")
+    invisible(NULL)
+  }
+}
+
 # ---- Knitr option hook -------------------------------------------------------
 
+# Leaves the chunk's own size, device and display settings as written (they
+# draw the report copy) and adds the assembly-copy device after its devices.
 make_chunk_option_hook <- function(panel_specs, project_settings, assembly_directory, draft_mode, assembly_state) {
   function(chunk_options) {
     plot_id <- chunk_options$label
@@ -202,21 +311,36 @@ make_chunk_option_hook <- function(panel_specs, project_settings, assembly_direc
       return(chunk_options) # not part of any figure: chunk left exactly as written
     }
     plot_folder <- if (draft_mode) "plots" else "final_plots"
-    chunk_options$fig.path <- paste0(file.path(assembly_directory, "drafting", figure_name, plot_folder), "/")
-    # Remembered so elements moved to annotations are saved next to the plot file.
-    assembly_state$output_prefixes[[plot_id]] <- paste0(chunk_options$fig.path, plot_id)
+    # Assembly copies, and elements moved to annotations, are saved with this prefix.
+    assembly_state$output_prefixes[[plot_id]] <- file.path(assembly_directory, "drafting", figure_name,
+                                                           plot_folder, plot_id)
     assembly_state$moved_labels[[plot_id]] <- NULL
-    chunk_options$dev <- "svglite"
-    chunk_options$dev.args <- list(fix_text_size = FALSE, bg = "transparent")
+    assembly_state$assembly_copy_counts[[plot_id]] <- 0L
     # Turns on the plot-count check after the chunk (make_plot_count_hook()).
     chunk_options$figure_assembly_plot_count <- figure_name
-    width_mm <- lookup_panel_spec(panel_specs, plot_id, "width_mm", default = NA_real_)
-    height_mm <- lookup_panel_spec(panel_specs, plot_id, "height_mm", default = NA_real_)
-    if (!is.na(width_mm)) chunk_options$fig.width <- millimetre_to_inch(width_mm)
-    if (!is.na(height_mm)) {
-      chunk_options$fig.height <- millimetre_to_inch(height_mm)
-      chunk_options$fig.asp <- NULL
+    # A chunk with a placeholder is left exactly as written: its placeholder
+    # saves the assembly copy. Only chunks without one get the second device,
+    # because with two devices knitr records the chunk's plots on its hidden
+    # PDF device instead of the report's own device.
+    if (any(str_detect(chunk_options$code, placeholder_call_pattern))) {
+      return(chunk_options)
     }
+    # Plot objects the chunk prints (a ggplot, an Euler or UpSet plot) are drawn
+    # into the assembly copy directly, as a placeholder would, so their text is
+    # measured on the SVG device. knitr's own printing then draws the report copy.
+    report_render <- chunk_options$render
+    chunk_options$render <- function(x, ...) {
+      if (inherits(x, printed_plot_classes) && is_figure_chunk(assembly_state, plot_id)) {
+        draw_assembly_copy(next_assembly_copy(assembly_state, panel_specs, plot_id), \() print(x))
+      }
+      if (is.function(report_render)) report_render(x, ...) else knitr::knit_print(x, ...)
+    }
+    # knitr needs one file extension per device; the report devices keep theirs.
+    report_devices <- chunk_options$dev %||% "pdf"
+    report_extensions <- chunk_options$fig.ext %||%
+      utils::getFromNamespace("dev2ext", "knitr")(list(dev = report_devices))
+    chunk_options$dev <- c(report_devices, assembly_copy_device_name)
+    chunk_options$fig.ext <- c(report_extensions, "svg")
     chunk_options
   }
 }
@@ -266,7 +390,12 @@ start_figure_assembly <- function(draft_mode = TRUE,
   assembly_state <- new.env()
   assembly_state$output_prefixes <- list()
   assembly_state$moved_labels <- list()
+  assembly_state$assembly_copy_counts <- list()
 
+  if (is_rendering()) {
+    assign(assembly_copy_device_name, make_assembly_copy_device(panel_specs, assembly_state),
+           envir = knitr::knit_global())
+  }
   if (requireNamespace("knitr", quietly = TRUE)) {
     knitr::opts_hooks$set(fig.width = make_chunk_option_hook(
       panel_specs, project_settings, assembly_directory, draft_mode, assembly_state
@@ -287,6 +416,9 @@ start_figure_assembly <- function(draft_mode = TRUE,
       note_drawn_as_written()
       return(pheatmap::pheatmap(...))
     }
+    if (!is_figure_chunk(assembly_state, plot_id) || placeholder_run(assembly_state) == "report_run") {
+      return(pheatmap::pheatmap(...))
+    }
     pheatmap_arguments <- list(...)
     permitted_arguments <- c(
       heatmap_font_pt = "fontsize", heatmap_row_font_pt = "fontsize_row",
@@ -298,12 +430,35 @@ start_figure_assembly <- function(draft_mode = TRUE,
     }
     cell_border <- lookup_panel_spec(panel_specs, plot_id, "heatmap_cell_border", default = NULL)
     if (!is.null(cell_border)) pheatmap_arguments$border_color <- cell_border
-    do.call(pheatmap::pheatmap, pheatmap_arguments)
+    # pheatmap measures text on a hidden device of its own and then switches to
+    # another open device, so it builds the heatmap without drawing it, and the
+    # heatmap is drawn into the assembly copy here.
+    call_asks_for_silent <- isTRUE(pheatmap_arguments$silent)
+    pheatmap_arguments$silent <- TRUE
+    restyled_heatmap <- do.call(pheatmap::pheatmap, pheatmap_arguments)
+    if (placeholder_run(assembly_state) == "assembly_run") {
+      # Inside figure_combine(): back to the combined panel's SVG device; drawn
+      # there now only if the call itself would have drawn it.
+      grDevices::dev.set(assembly_state$combined_panel_device)
+      if (!call_asks_for_silent) {
+        grid::grid.newpage()
+        grid::grid.draw(restyled_heatmap$gtable)
+      }
+      return(invisible(restyled_heatmap))
+    }
+    draw_assembly_copy(next_assembly_copy(assembly_state, panel_specs, plot_id), \() {
+      grid::grid.newpage()
+      grid::grid.draw(restyled_heatmap$gtable)
+    })
+    pheatmap::pheatmap(...) # the report copy, as written
   }
 
   figure_euler_plot <- function(euler_fit, ..., plot_id = current_chunk_label()) {
     if (!is_rendering()) {
       note_drawn_as_written()
+      return(plot(euler_fit, ...))
+    }
+    if (!is_figure_chunk(assembly_state, plot_id) || placeholder_run(assembly_state) == "report_run") {
       return(plot(euler_fit, ...))
     }
     plot_arguments <- list(...)
@@ -342,7 +497,13 @@ start_figure_assembly <- function(draft_mode = TRUE,
         list(label = plot_arguments$main, fontsize = euler_title_pt, cex = 1)
       }
     }
-    do.call(plot, c(list(euler_fit), plot_arguments))
+    if (placeholder_run(assembly_state) == "assembly_run") {
+      return(do.call(plot, c(list(euler_fit), plot_arguments))) # combined by figure_combine()
+    }
+    # plot() of an euler fit returns a plot object that is drawn when printed.
+    draw_assembly_copy(next_assembly_copy(assembly_state, panel_specs, plot_id),
+                       \() print(do.call(plot, c(list(euler_fit), plot_arguments))))
+    plot(euler_fit, ...) # the report copy, as written
   }
 
   figure_upset <- function(..., plot_id = current_chunk_label()) {
@@ -350,10 +511,60 @@ start_figure_assembly <- function(draft_mode = TRUE,
       note_drawn_as_written()
       return(UpSetR::upset(...))
     }
+    if (!is_figure_chunk(assembly_state, plot_id) || placeholder_run(assembly_state) == "report_run") {
+      return(UpSetR::upset(...))
+    }
     upset_arguments <- list(...)
     upset_text_scale <- lookup_panel_spec(panel_specs, plot_id, "upset_text_scale", default = NA_real_)
     if (!is.na(upset_text_scale)) upset_arguments$text.scale <- upset_text_scale
-    do.call(UpSetR::upset, upset_arguments)
+    if (placeholder_run(assembly_state) == "assembly_run") {
+      return(do.call(UpSetR::upset, upset_arguments)) # combined by figure_combine()
+    }
+    # upset() returns a plot object that is drawn when printed.
+    draw_assembly_copy(next_assembly_copy(assembly_state, panel_specs, plot_id),
+                       \() print(do.call(UpSetR::upset, upset_arguments)))
+    UpSetR::upset(...) # the report copy, as written
+  }
+
+  # Wraps the code of a figure chunk that combines several plots into one
+  # panel, e.g. figure_combine({ plot_list <- ...; gridExtra::grid.arrange(...) }).
+  # During a render the code runs twice in the chunk's environment:
+  # 1. Assembly run: placeholders return restyled plots, and the combined
+  #    panel is saved as one assembly copy (<plot_id>-1.svg).
+  # 2. Report run: placeholders return the plots as written, and knitr shows
+  #    the combined plot in the report.
+  # The random-number state is reset before the report run, so the chunk and
+  # later chunks get the same random numbers as with a single run.
+  figure_combine <- function(combining_code, plot_id = current_chunk_label()) {
+    combining_expression <- substitute(combining_code)
+    calling_environment <- parent.frame()
+    run_combining_code <- function() withVisible(eval(combining_expression, calling_environment))
+    return_as_run <- function(code_result) {
+      if (code_result$visible) code_result$value else invisible(code_result$value)
+    }
+    if (!is_rendering()) {
+      note_drawn_as_written()
+      return(return_as_run(run_combining_code()))
+    }
+    if (!is_figure_chunk(assembly_state, plot_id)) {
+      return(return_as_run(run_combining_code()))
+    }
+    random_state <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(assembly_state$placeholder_run <- NULL, add = TRUE)
+    assembly_state$placeholder_run <- "assembly_run"
+    draw_assembly_copy(next_assembly_copy(assembly_state, panel_specs, plot_id), \() {
+      assembly_state$combined_panel_device <- grDevices::dev.cur()
+      combined_panel <- run_combining_code()
+      grDevices::dev.set(assembly_state$combined_panel_device)
+      if (combined_panel$visible) print(combined_panel$value) # e.g. a patchwork object
+    })
+    if (is.null(random_state)) {
+      rm(".Random.seed", envir = globalenv())
+    } else {
+      assign(".Random.seed", random_state, envir = globalenv())
+    }
+    assembly_state$placeholder_run <- "report_run"
+    return_as_run(run_combining_code())
   }
 
   list(
@@ -361,6 +572,7 @@ start_figure_assembly <- function(draft_mode = TRUE,
     figure_pheatmap = figure_pheatmap,
     figure_euler_plot = figure_euler_plot,
     figure_upset = figure_upset,
+    figure_combine = figure_combine,
     panel_specs = panel_specs,
     figure_layout = figure_layout,
     project_settings = project_settings,
@@ -406,14 +618,13 @@ save_plot_legend <- function(plot, legend_path) {
   legend_grob <- legend_grobs[[1]]
   legend_width_mm <- grid::convertWidth(sum(legend_grob$widths), "mm", valueOnly = TRUE)
   legend_height_mm <- grid::convertHeight(sum(legend_grob$heights), "mm", valueOnly = TRUE)
-  # knitr creates the plot folder only after the chunk, so a first render needs it here.
   dir.create(dirname(legend_path), recursive = TRUE, showWarnings = FALSE)
   previous_device <- grDevices::dev.cur()
   svglite::svglite(legend_path, width = millimetre_to_inch(legend_width_mm),
                    height = millimetre_to_inch(legend_height_mm), fix_text_size = FALSE, bg = "transparent")
   grid::grid.draw(legend_grob)
   grDevices::dev.off()
-  if (previous_device > 1) grDevices::dev.set(previous_device) # back to knitr's device
+  if (previous_device > 1) grDevices::dev.set(previous_device) # back to the assembly copy's device
   invisible(TRUE)
 }
 
@@ -448,6 +659,10 @@ add_figure_style_to_plot <- function(object, plot, ...) {
     note_drawn_as_written()
     return(plot)
   }
+  if (!is_figure_chunk(object$assembly_state, object$plot_id) ||
+      placeholder_run(object$assembly_state) == "report_run") {
+    return(plot) # not a figure chunk, or figure_combine()'s report run: drawn as written
+  }
   restyled_plot <- apply_permitted_layer_settings(plot, object$panel_specs, object$plot_id)
   restyled_plot <- restyled_plot +
     build_appearance_theme(object$panel_specs, object$plot_id, object$font_family, restyled_plot)
@@ -459,8 +674,9 @@ add_figure_style_to_plot <- function(object, plot, ...) {
   moved_elements <- parse_moved_elements(lookup_panel_spec(object$panel_specs, object$plot_id,
                                                            "move_to_annotations", default = NA_character_))
   output_prefix <- object$assembly_state$output_prefixes[[object$plot_id]]
+  plot_with_moved_legend <- NULL
   if ("legend" %in% moved_elements) {
-    if (!is.null(output_prefix)) save_plot_legend(restyled_plot, paste0(output_prefix, "-moved-legend.svg"))
+    plot_with_moved_legend <- restyled_plot # its legend is saved with the assembly copy below
     restyled_plot <- restyled_plot + theme(legend.position = "none")
   }
   if ("strip labels" %in% moved_elements) {
@@ -482,7 +698,22 @@ add_figure_style_to_plot <- function(object, plot, ...) {
       restyled_plot$layers <- restyled_plot$layers[!is_text_layer]
     }
   }
-  restyled_plot
+  if (placeholder_run(object$assembly_state) == "assembly_run") {
+    # Inside figure_combine(): the combined panel's SVG device is open.
+    if (!is.null(plot_with_moved_legend)) {
+      save_plot_legend(plot_with_moved_legend, paste0(output_prefix, "-moved-legend.svg"))
+    }
+    return(restyled_plot)
+  }
+  draw_assembly_copy(next_assembly_copy(object$assembly_state, object$panel_specs, object$plot_id), \() {
+    # Measured while the assembly copy's SVG device is open, so the legend's
+    # text is sized like the plot's.
+    if (!is.null(plot_with_moved_legend)) {
+      save_plot_legend(plot_with_moved_legend, paste0(output_prefix, "-moved-legend.svg"))
+    }
+    print(restyled_plot)
+  })
+  plot # the report copy, as written
 }
 
 # Label wording from the table (labs() changes label text only). A typed \n

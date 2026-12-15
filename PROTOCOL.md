@@ -77,6 +77,7 @@ Code, `specs/` and `annotations/` reproduce every journal figure. `drafting/` ca
    figure_pheatmap <- figure_assembly$figure_pheatmap
    figure_euler_plot <- figure_assembly$figure_euler_plot
    figure_upset <- figure_assembly$figure_upset
+   figure_combine <- figure_assembly$figure_combine
    ```
    ````
 
@@ -85,20 +86,23 @@ Code, `specs/` and `annotations/` reproduce every journal figure. `drafting/` ca
    | Plot type | Placeholder |
    |---|---|
    | ggplot2 (including Seurat `DimPlot`, `DotPlot`) | add `+ figure_style()` as the last line |
-   | patchwork | `& figure_style()` (applies to every sub-plot; not yet tested) |
+   | patchwork | `& figure_style()` (applies to every sub-plot), with the chunk's code inside `figure_combine({ ... })` (not yet tested) |
    | pheatmap | `pheatmap(...)` → `figure_pheatmap(...)` |
    | eulerr | `plot(fit, ...)` → `figure_euler_plot(fit, ...)` |
    | UpSetR | `upset(...)` → `figure_upset(...)` |
+   | several plots combined into one panel | each plot keeps its placeholder, and the chunk's code goes inside `figure_combine({ ... })` (see "Several source reports", item 3) |
 
    Size and output folder need no placeholder: they come from the table through the chunk label.
 
-5. **Safety check, once.** Render the document before and after inserting the placeholders, with an empty `panel_specs.tsv`. Every figure plot must be identical, which proves the placeholders changed nothing. The first render with the toolkit already switches figure chunks from their previous device to `svglite`, so make the "before" render after step 3.
+   During a render, each figure plot is drawn twice. The report shows the plot exactly as its own code draws it, at the report's usual size and with its usual settings (`fig-width`, `out-width`, captions), like any other plot. The plot file saved for assembly, in `figure_assembly/drafting/<Figure>/plots/`, is the plot at its figure size with the table's settings. The toolkit changes no chunk option to do this.
+
+5. **Safety check, once.** Render the document before and after inserting the placeholders, with an empty `panel_specs.tsv`, and compare the plot files in `figure_assembly/drafting/<Figure>/plots/`. Every figure plot must be identical, which proves the placeholders changed nothing. These files are written only once the setup chunk of step 3 is in place, so make the "before" render after step 3.
 
 Conventions in the figures document:
 
-- Set `embed-resources: true` under `format: html:`. Figure plots are written into `figure_assembly/drafting/`; without embedding, the HTML report only links to them and loses its images when `drafting/` is deleted.
-- If the document saves every plot to a folder of its own (a document-wide `fig.path`), every unmarked plot is also kept there at each render; the project checks report it at every render (see "Project checks"), and the assistant offers to remove the setting.
-- One figure plot per chunk; the first plot of a chunk is the one assembled.
+- `embed-resources` is your choice, as in any report: the report shows its own copy of each figure plot, never the files in `figure_assembly/drafting/`.
+- If the document saves every plot to a folder of its own (a document-wide `fig.path`), every plot, figure plots included, is also kept there at each render; the project checks report it at every render (see "Project checks"), and the assistant offers to remove the setting.
+- One figure plot per chunk; the first plot of a chunk is the one assembled. Several plots that form one panel are combined with `figure_combine()` (see "Several source reports", item 3).
 - Seed every random step that shapes a figure plot, so each render draws the same plot: call `set.seed()` with any fixed number right before it, or pass the function's own `seed` argument where it has one (e.g. `position_jitter(seed = 1)`, `ggrepel::geom_text_repel(seed = 1)`). Typical random steps are Euler layouts (`eulerr::euler()`), jittered points, repelled labels, random subsampling of cells for plotting, and UMAP or t-SNE run without a fixed seed. Without a seed, the before/after safety check fails, and the plot you annotate in a draft round can differ from the final one. A seed is a change to the analysis code, so it's your decision: the assistant proposes it and never adds it silently.
 - Chunk labels follow `figure_label_pattern` in `project_settings.tsv`. The default `^fig-(s?[0-9]+)` assigns `fig-3a-…` to Figure3 and `fig-s2b-…` to FigureS2. Chunks that do not match are left exactly as written.
 
@@ -108,7 +112,7 @@ The assistant reads the plotting code and the journal preset, then chooses a sta
 
 ## Step 3: the drafting loop
 
-1. **Render** the figures document with `draft_mode <- TRUE` (RStudio Render button, or ask the assistant when the project's rules allow it). Draft plots go to `drafting/<Figure>/plots/`. A chunk run by hand (Run chunk, or the console) shows the plot as its own code draws it, with a one-time note: the table settings are chosen for the plot's size in the figure, so they, the sizes and the project checks apply only in a render, and nothing is written.
+1. **Render** the figures document with `draft_mode <- TRUE` (RStudio Render button, or ask the assistant when the project's rules allow it). Draft plots go to `drafting/<Figure>/plots/`; the report itself shows each plot as its own code draws it. A chunk run by hand (Run chunk, or the console) shows the plot as its own code draws it, with a one-time note: the table settings are chosen for the plot's size in the figure, so they, the sizes and the project checks apply only in a render, and nothing is written.
 2. **Build** the next working canvas with `build_figure_canvas("Figure3")`, or ask the assistant. It holds four layers:
    - `plots`: locked; the R plots at their real size.
    - `panel_letters`: generated from the table and the journal preset.
@@ -153,7 +157,7 @@ The assistant reads the plotting code and the journal preset, then chooses a sta
 | `duplicate_label` | problem | A figure label used by more than one chunk, e.g. in the figures document and in an exploration report. The plot file in `drafting/` comes from whichever report was rendered last. |
 | `multi_plot_chunk` | problem | A figure chunk whose latest render drew several plots. Only the first is assembled (see "Several source reports", item 3). |
 | `leftover_row` | warning | A `panel_specs.tsv` row whose plot id is the label of no chunk. Rows with `plot_kind = external` have no chunk by design and are never listed. |
-| `report_fig_path` | warning | A report-wide `fig.path` (in `knitr::opts_chunk$set()`, in a report's header, or in `_quarto.yml` or `_metadata.yml`): every unmarked plot is also kept as a file at each render. |
+| `report_fig_path` | warning | A report-wide `fig.path` (in `knitr::opts_chunk$set()`, in a report's header, or in `_quarto.yml` or `_metadata.yml`): every plot, figure plots included, is also kept as a file at each render. |
 | `no_reports` | warning | No report loads the toolkit, usually because the checks were run from another folder. |
 | `stale_plot_files` | note | Numbered plot files (`-2.svg`, …) left by an earlier render. They are not used. |
 
@@ -186,9 +190,18 @@ A panel that R does not draw (a micrograph, a blot, a deepTools PDF, a schematic
 
 During exploration, the plots of a figure can come from several reports (`.qmd` or `.Rmd`), for example one per data type. They are assembled into **tentative figures** with the same drafting loop (Step 3). Final figures are always drawn by the figures document; exploration reports never render with `draft_mode <- FALSE`.
 
-1. **Turning the toolkit on in a report.** A report takes part only if it contains the setup chunk of Step 1, the hidden chunk that loads the toolkit. In an exploration report, `draft_mode` stays `TRUE`, because exploration reports never make final figures. All reports live inside the paper project folder, and `execute-dir: project` makes each report run from that folder, so the same setup chunk finds the one shared `figure_assembly/` folder from every report. Set `embed-resources: true` in each report's header, as for the figures document: the plots of marked chunks are written into `figure_assembly/drafting/`, which later renders overwrite, so the HTML must hold its own copy. If a report saves every plot to a folder of its own (a report-wide `fig.path`, e.g. `fig.path = "./Figures/"` in `knitr::opts_chunk$set()`, in the report's header, or in `_quarto.yml`), every unmarked plot is also kept as a file in that folder at each render. The project checks report this at every render, and the assistant offers to remove that setting when it adds the setup chunk; files already in the folder stay until you delete them.
-2. **Marking a plot.** As in the figures document: a chunk is a figure plot when its label matches `figure_label_pattern` (e.g. `fig-3a-umap-by-genotype`) or has a row in `panel_specs.tsv`. knitr writes every plot to a file. For other chunks, that file sits in the temporary `<report>_files/` folder, which Quarto deletes after copying the image into the HTML (with `embed-resources: true`), so those plots exist only in the HTML report. For marked chunks, the toolkit writes the file into `figure_assembly/drafting/<Figure>/plots/`, where it stays. A marked plot appears in the report at its figure size and fonts.
-3. **A chunk that draws several plots.** All plots of a marked chunk go into the figure as one panel. knitr writes one file per plot (`<label>-1.svg`, `<label>-2.svg`, …), but only the first file of a chunk is assembled, so the chunk must draw its plots as one combined plot, in R: each plot gets its placeholder, and the chunk ends with one combining call, e.g. `gridExtra::grid.arrange(grobs = plot_list, nrow = 1)` or `patchwork::wrap_plots(plot_list)` (the trial's Figure 3e chunk does this with three Euler plots). The combined plot is one panel with one box; its size and settings apply to all its plots alike, and the HTML report shows the combined plot. Such chunks are reported in the render log and by `check_project()`, and they stop a final render when their figure has a working canvas (see "Project checks"). The assistant proposes the combining line; the plots themselves stay as they are.
+1. **Turning the toolkit on in a report.** A report takes part only if it contains the setup chunk of Step 1, the hidden chunk that loads the toolkit. In an exploration report, `draft_mode` stays `TRUE`, because exploration reports never make final figures. All reports live inside the paper project folder, and `execute-dir: project` makes each report run from that folder, so the same setup chunk finds the one shared `figure_assembly/` folder from every report. As in the figures document, `embed-resources` is the report's own choice. If a report saves every plot to a folder of its own (a report-wide `fig.path`, e.g. `fig.path = "./Figures/"` in `knitr::opts_chunk$set()`, in the report's header, or in `_quarto.yml`), every plot, figure plots included, is also kept as a file in that folder at each render. The project checks report this at every render, and the assistant offers to remove that setting when it adds the setup chunk; files already in the folder stay until you delete them.
+2. **Marking a plot.** As in the figures document: a chunk is a figure plot when its label matches `figure_label_pattern` (e.g. `fig-3a-umap-by-genotype`) or has a row in `panel_specs.tsv`. The report shows every plot, marked or not, as its own code draws it. For marked chunks, the toolkit also writes the plot at its figure size into `figure_assembly/drafting/<Figure>/plots/`, where it stays until a later render replaces it.
+3. **A chunk that draws several plots.** All plots of a marked chunk go into the figure as one panel. The toolkit writes one file per plot (`<label>-1.svg`, `<label>-2.svg`, …), but only the first file of a chunk is assembled, so the chunk must draw its plots as one combined plot, in R: each plot gets its placeholder, the chunk ends with one combining call, e.g. `gridExtra::grid.arrange(grobs = plot_list, nrow = 1)` or `patchwork::wrap_plots(plot_list)`, and the plotting code goes inside `figure_combine({ ... })`:
+
+   ```r
+   figure_combine({
+     plot_list <- map(euler_fits, \(euler_fit) figure_euler_plot(euler_fit, quantities = TRUE))
+     gridExtra::grid.arrange(grobs = plot_list, nrow = 1)
+   })
+   ```
+
+   During a render, `figure_combine()` runs that code twice: once with the restyled plots, saved as one plot file at the panel's size, and once with the plots as written, shown in the report. The random-number state is reset between the two runs, so later chunks get the same random numbers as with a single run. The trial's Figure 3e chunk combines three Euler plots this way. The combined plot is one panel with one box; its size and settings apply to all its plots alike, and the HTML report shows the combined plot. Such chunks are reported in the render log and by `check_project()`, and they stop a final render when their figure has a working canvas (see "Project checks"). The assistant proposes the combining line; the plots themselves stay as they are.
 4. **Unique plot ids.** knitr checks chunk labels only within one document. The project checks look for figure labels used by more than one chunk at every render, and the assistant runs them before every "update Figure N" (see "Project checks"). A final render stops on such a label when its figure has a working canvas. While drafting, a duplicate is reported but does not stop the render: the report rendered last overwrites the other report's plot file in `drafting/`, and re-rendering that report restores it.
 5. **Drafting.** Step 3 is unchanged, except that its item 1 means rendering every report that draws a plot of the figure. Do not cache plotting chunks (`cache: true`): a cached chunk may not be re-run when only `panel_specs.tsv` changed, so new settings would not be applied. Heavy computation chunks may be cached.
 6. **Moving a panel** to another letter or figure: ask the assistant, e.g. "move the UMAP to 4b". The assistant first syncs the latest canvases (Step 3, item 4), then renames the chunk label, every reference to it (listed by `find_plot_id_references()`) and the table row, and shows the diff. The report is rendered, by you or by the assistant when the project's rules allow it or you ask, and the assistant builds new rounds of the figures involved. Annotations do not follow a plot to another figure: freehand content and moved elements stay in the old figure. Copy them across in Inkscape, or ask the assistant for fresh copies of the moved elements in the new figure (it clears `moved_placed`).

@@ -139,7 +139,7 @@ find_duplicate_figure_labels <- function(report_chunks) {
     )
 }
 
-# knitr names plot files <label>-1.svg, <label>-2.svg, ... The chunk's latest
+# Plot files are named <label>-1.svg, <label>-2.svg, ... The chunk's latest
 # render is the newest -1.svg in plots/ or final_plots/. Numbered files at least
 # as new as that -1.svg come from the same render: the chunk draws several
 # plots, and only -1.svg is assembled. All other numbered files are left from
@@ -208,8 +208,8 @@ find_leftover_rows <- function(panel_specs, chunk_labels, panel_specs_location) 
     )
 }
 
-# A report-wide fig.path keeps every plot that is not part of a figure as a
-# file in that folder, at every render. Looked for in R chunk code
+# A report-wide fig.path keeps every plot the report shows, figure plots
+# included, as a file in that folder, at every render. Looked for in R chunk code
 # (knitr::opts_chunk$set), in the front matter, and in _quarto.yml or
 # _metadata.yml next to the project or the report.
 find_report_wide_fig_paths <- function(report_structures, project_directory) {
@@ -234,8 +234,8 @@ find_report_wide_fig_paths <- function(report_structures, project_directory) {
     transmute(
       check_id = "report_fig_path", severity = "warning", location = paste0(file_path, ":", line_number),
       plot_id = NA_character_,
-      finding = paste0("Sets a report-wide fig.path (", str_remove(str_trim(text), ",$"), "): every plot that is not part of ",
-                       "a figure is also kept as a file in that folder at each render."),
+      finding = paste0("Sets a report-wide fig.path (", str_remove(str_trim(text), ",$"), "): every plot, figure plots ",
+                       "included, is also kept as a file in that folder at each render."),
       suggested_action = paste0("Remove the setting unless those files are wanted. Files already in the ",
                                 "folder stay until you delete them.")
     )
