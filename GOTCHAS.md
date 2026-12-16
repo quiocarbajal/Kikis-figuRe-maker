@@ -5,6 +5,9 @@ Places where the natural first approach fails. Add an entry only when that happe
 ## `points` doesn't shrink Seurat DotPlot dots
 Use `mapped point sizes: 0.5` instead: the dots are sized from the data, so a fixed point size has no effect. Relative sizes and the size legend stay correct.
 
+## `points` doesn't shrink Seurat DimPlot dots
+DimPlot maps `shape` and `alpha` to `NULL`, so the toolkit treated them as mapped and kept the default stroke, which is about half of each dot; DimPlot's own `pt.size` is already about 0.5 for a few thousand cells. Aesthetics mapped to `NULL` now count as not mapped, so the stroke is removed and `points` sets the dot.
+
 ## `points` stops shrinking dots below about 0.5 mm
 ggplot2's default `stroke` (0.5) adds a fixed amount to every dot, and a border to shape 19; shape 16 alone does not help, because the stroke still enlarges the dot. The toolkit now gives solid dots (shapes 15–20, shape and size not mapped) no stroke whenever `points` is set, so the size alone sets the dot.
 

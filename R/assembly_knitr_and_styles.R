@@ -159,6 +159,19 @@ layer_point_shape <- function(point_layer, complete_plot_theme) {
   point_shape
 }
 
+# Aesthetics a layer maps to data. The layer's mapping overrides the inherited
+# plot mapping, as in ggplot2. Aesthetics mapped to NULL are not mapped: Seurat's
+# DimPlot maps shape and alpha to NULL, and aes(shape = NULL) removes an
+# inherited shape.
+layer_mapped_aesthetics <- function(plot_layer, plot_mapping) {
+  layer_mapping <- as.list(plot_layer$mapping)
+  if (isTRUE(plot_layer$inherit.aes)) {
+    inherited_mapping <- as.list(plot_mapping)
+    layer_mapping <- c(layer_mapping, inherited_mapping[setdiff(names(inherited_mapping), names(layer_mapping))])
+  }
+  names(layer_mapping)[!map_lgl(layer_mapping, is.null)]
+}
+
 # Fixed layer settings the table may change. A setting is skipped for a layer
 # when the layer (or the inherited plot mapping) maps it to data, so a table
 # value can never override an aesthetic that encodes data.
@@ -170,10 +183,7 @@ apply_permitted_layer_settings <- function(plot, panel_specs, plot_id) {
   complete_plot_theme <- if (!is.na(point_size_ggplot)) complete_theme(plot$theme) else NULL
 
   plot$layers <- map(plot$layers, \(original_layer) {
-    mapped_aesthetics <- names(original_layer$mapping)
-    if (isTRUE(original_layer$inherit.aes)) {
-      mapped_aesthetics <- c(mapped_aesthetics, names(plot$mapping))
-    }
+    mapped_aesthetics <- layer_mapped_aesthetics(original_layer, plot$mapping)
     layer_aesthetics <- original_layer$geom$aesthetics()
     is_text_layer <- inherits(original_layer$geom, text_geom_classes)
     new_settings <- list()
