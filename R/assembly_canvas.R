@@ -793,6 +793,25 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
     }
   }
 
+  # A new working round starts with blank notes, on the cards and in the table:
+  # notes of the latest round were read and handled before it. A note not yet
+  # read into the table stops the build, so it is never lost.
+  if (canvas_purpose == "working") {
+    canvas_path <- latest_working_canvas(assembly_directory, figure_name)
+    if (!is.na(canvas_path)) {
+      unread_notes <- compare_canvas_with_tables(canvas_path, figure_panels, figure_layout, figure_name)$differences |>
+        dplyr::filter(field == "notes", canvas_value != "")
+      if (nrow(unread_notes) > 0) {
+        stop("Notes on ", canvas_path, " are not in panel_specs.tsv yet:\n",
+             paste0("  ", unread_notes$plot_id, ": ", str_replace_all(unread_notes$canvas_value, "\n", " | "),
+                    collapse = "\n"),
+             "\nThe new round was not built. Read them with update_tables_from_canvas() and handle them first.",
+             call. = FALSE)
+      }
+    }
+    figure_panels$notes <- NA_character_
+  }
+
   canvas_document <- new_canvas_document(
     as.numeric(figure_row$page_width_mm), as.numeric(figure_row$page_height_mm),
     layer_labels = c("plots", "panel_letters", "annotations", if (canvas_purpose == "working") "boxes")
@@ -900,10 +919,17 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
   write_xml(canvas_document, output_path, options = "as_xml")
   message("Written: ", output_path)
 
-  # Moved elements placed by this build are recorded, so later builds never add them again.
+  # Moved elements placed by this build are recorded, so later builds never add
+  # them again. A working round also clears the figure's notes in the table.
+  panel_specs_path <- file.path(assembly_directory, "specs", "panel_specs.tsv")
+  all_panel_specs <- read_panel_specs(panel_specs_path)
+  figure_rows <- all_panel_specs$figure == figure_name
+  notes_to_clear <- canvas_purpose == "working" && any(coalesce(all_panel_specs$notes[figure_rows], "") != "")
+  if (notes_to_clear) {
+    all_panel_specs$notes[figure_rows] <- NA_character_
+    message("Cleared the notes of ", figure_name, " in panel_specs.tsv: the new round starts with blank notes.")
+  }
   if (length(newly_placed_elements) > 0) {
-    panel_specs_path <- file.path(assembly_directory, "specs", "panel_specs.tsv")
-    all_panel_specs <- read_panel_specs(panel_specs_path)
     for (plot_id in names(newly_placed_elements)) {
       row_position <- which(all_panel_specs$plot_id == plot_id)
       placed_now <- union(parse_moved_elements(all_panel_specs$moved_placed[row_position]), newly_placed_elements[[plot_id]])
@@ -911,6 +937,8 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
       message("Placed on the annotations layer and recorded in panel_specs.tsv (moved_placed): ", plot_id, ": ",
               paste(newly_placed_elements[[plot_id]], collapse = ", "))
     }
+  }
+  if (notes_to_clear || length(newly_placed_elements) > 0) {
     write_panel_specs(all_panel_specs, panel_specs_path)
   }
   invisible(output_path)

@@ -46,7 +46,7 @@ Use the toolkit (`read_canvas_boxes()`, `read_canvas_plot_positions()`, `compare
    If a request has no column, say so and propose a new appearance-only placeholder; never touch analysis arguments. If a note is ambiguous, or names a plot that matches several chunk labels, ask.
 5. Show the proposed table changes and the annotations to be copied before writing, unless the project's rules say otherwise. Then write them with `update_tables_from_canvas()`, `write_panel_specs()`, `write_figure_layout()` and `extract_annotations_from_canvas()`.
 6. The user renders the figures document. The assistant renders only when the project's rules allow it or the user asks.
-7. Build the next round with `build_figure_canvas("FigureN")`, render a preview, and run `check_figure_svg()` with the project's journal preset. Report the effective font sizes per layer, any issues, and annotations that may need a nudge because a plot was redrawn.
+7. Build the next round with `build_figure_canvas("FigureN")`. The build empties the figure's `notes` column, so every card starts with a blank `notes:` line; it stops if the latest canvas has notes not yet read into the table (step 5). Build only after the notes are translated, and never write the notes back. Render a preview, and run `check_figure_svg()` with the project's journal preset. Report the effective font sizes per layer, any issues, and annotations that may need a nudge because a plot was redrawn.
 
 ## Round 0 (first layout)
 

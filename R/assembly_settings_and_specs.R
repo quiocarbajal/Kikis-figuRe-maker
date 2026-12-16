@@ -62,7 +62,8 @@ panel_spec_columns <- c(
                            # legend, strip labels, point labels (ggplot); set names (euler)
   "moved_placed",          # written by the canvas build: moved elements already placed once,
                            # never placed again (clear an entry to get a fresh copy)
-  "notes"                  # latest plain-language instructions from the canvas
+  "notes"                  # plain-language instructions from the latest canvas; emptied
+                           # by the build of the next working round
 )
 
 figure_layout_columns <- c("figure", "page_width_mm", "page_height_mm", "notes")

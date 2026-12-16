@@ -16,7 +16,7 @@ For an overview, see the flow charts in [`FLOWCHARTS.md`](FLOWCHARTS.md): one pe
 | Term | Meaning |
 |---|---|
 | plot id | The knitr chunk label of a plot, e.g. `fig-3a-umap-by-genotype`; for a panel not drawn by R, a name given to it, e.g. `external-3c-confocal-ko` |
-| `panel_specs.tsv` | One row per plot: figure, panel letter, position, size, font sizes, appearance settings, latest notes |
+| `panel_specs.tsv` | One row per plot: figure, panel letter, position, size, font sizes, appearance settings, notes of the latest round (emptied when the next round is built) |
 | `figure_layout.tsv` | One row per figure: page width and height |
 | working canvas | `figure_assembly/drafting/<Figure>/round<N>_working.svg`, where you draft |
 | journal figure | `<final_output_folder>/<Figure>_journal.svg` and `.pdf`, for submission |
@@ -120,7 +120,7 @@ The assistant reads the plotting code and the journal preset, then chooses a sta
    - `boxes`: one box per plot, grouped with its note.
 3. **Draft in Inkscape** on the latest `round<N>_working.svg`, then save it:
    - Move or resize a *box group* to change where a plot goes and how big it will be. The plot is redrawn at that size in the next round, and its text stays at the requested point size.
-   - Each box has a note on a white card. It lists the plot (`plot: <plot id>`), one line per setting that currently has a value (e.g. `axis text: 6 pt`), and a `notes:` line.
+   - Each box has a note on a white card. It lists the plot (`plot: <plot id>`), one line per setting that currently has a value (e.g. `axis text: 6 pt`), and a `notes:` line. The `notes:` line is blank in every new round: notes of the previous round were already turned into settings, and the setting lines show the result. Earlier rounds keep their notes in their own `round<N>_working.svg`.
    - **To change a setting, edit its number** (`axis text: 7 pt`). To set one that is not listed, add a line with its name (`legend text: 6 pt`, `y axis title text: Fold change\n(log2)`, where a typed `\n` is a line break). To return a setting to the plot's own value, write `–`. Deleting a line changes nothing.
    - Lines with a known setting name are applied exactly by code. Anything else (`dots smaller`, `make the title bold`) is a request that the assistant translates, asking when unsure. Unreadable values (`points: big`) are reported and not applied.
    - Known setting names, by plot kind:
