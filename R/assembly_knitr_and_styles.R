@@ -86,6 +86,28 @@ element_is_drawn <- function(complete_plot_theme, element_name) {
   !is.null(element) && !is_theme_element(element, "blank")
 }
 
+# TRUE when the plot's legend has a visible frame: an outline, or a fill that
+# differs from the plot's background. ggplot2's default themes fill legends
+# white on a white plot, which is not a frame.
+legend_has_frame <- function(complete_plot_theme) {
+  if (!element_is_drawn(complete_plot_theme, "legend.background")) {
+    return(FALSE)
+  }
+  legend_background <- calc_element("legend.background", complete_plot_theme)
+  is_visible_colour <- function(colour) {
+    !is.null(colour) && !is.na(colour) && grDevices::col2rgb(colour, alpha = TRUE)[4] > 0
+  }
+  has_outline <- is_visible_colour(legend_background$colour) && coalesce(legend_background$linewidth, 1) > 0
+  plot_background_fill <- if (element_is_drawn(complete_plot_theme, "plot.background")) {
+    calc_element("plot.background", complete_plot_theme)$fill
+  }
+  colour_rgba <- function(colour) as.vector(grDevices::col2rgb(colour, alpha = TRUE))
+  plot_fill_rgba <- if (is_visible_colour(plot_background_fill)) colour_rgba(plot_background_fill)
+  has_own_fill <- is_visible_colour(legend_background$fill) &&
+    !identical(colour_rgba(legend_background$fill), plot_fill_rgba)
+  has_outline || has_own_fill
+}
+
 build_appearance_theme <- function(panel_specs, plot_id, font_family, plot) {
   complete_plot_theme <- complete_theme(plot$theme)
   theme_settings <- list()
@@ -139,6 +161,26 @@ build_appearance_theme <- function(panel_specs, plot_id, font_family, plot) {
   legend_box_layout <- lookup_panel_spec(panel_specs, plot_id, "legend_box_layout", default = NA_character_)
   if (!is.na(legend_box_layout)) {
     theme_settings$legend.box <- legend_box_layout
+  }
+  # One distance for the space around the legend. ggplot2 sizes it from its
+  # base font (11 pt spacing plus a 5.5 pt margin by default), which the
+  # toolkit never changes. The value is the space between the plot and the
+  # legend. The legend's margin is 0, so it does not push the plot away from
+  # the box edge, unless the legend has a visible frame (the keys then stay
+  # the same distance inside it) or sits inside the panel (the distance from
+  # the panel edge). Several legends, stacked or side by side, are the same
+  # distance apart.
+  legend_spacing_mm <- lookup_panel_spec(panel_specs, plot_id, "legend_spacing_mm", default = NA_real_)
+  if (!is.na(legend_spacing_mm)) {
+    legend_position_used <- theme_settings$legend.position %||% complete_plot_theme$legend.position
+    legend_inside <- identical(legend_position_used, "inside") || is.numeric(legend_position_used)
+    legend_margin_mm <- if (legend_inside || legend_has_frame(complete_plot_theme)) legend_spacing_mm else 0
+    theme_settings$legend.box.spacing <- unit(legend_spacing_mm, "mm")
+    # Both directions, because a plot's own theme may set either one directly.
+    theme_settings$legend.spacing.x <- unit(legend_spacing_mm, "mm")
+    theme_settings$legend.spacing.y <- unit(legend_spacing_mm, "mm")
+    theme_settings$legend.margin <- margin(legend_margin_mm, legend_margin_mm, legend_margin_mm, legend_margin_mm,
+                                           unit = "mm")
   }
   if (!is.null(font_family) && !is.na(font_family) && font_family != "") {
     theme_settings$text <- element_text(family = font_family)
@@ -719,7 +761,8 @@ ggplot_text_columns_drawn <- function(plot) {
     strip_text = any(str_starts(drawn_parts, "strip-")),
     label_text = any(vapply(plot$layers, \(plot_layer) inherits(plot_layer$geom, text_geom_classes), TRUE))
   )
-  as.vector(rbind(paste0(names(kinds_drawn)[kinds_drawn], "_pt"), paste0(names(kinds_drawn)[kinds_drawn], "_face")))
+  c(as.vector(rbind(paste0(names(kinds_drawn)[kinds_drawn], "_pt"), paste0(names(kinds_drawn)[kinds_drawn], "_face"))),
+    if (legend_drawn) "legend_spacing_mm") # the card shows the common legend spacing too
 }
 
 # Saves the plot's legend (keys and text, already restyled) as its own SVG.

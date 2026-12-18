@@ -21,6 +21,7 @@ legend_title_face		common style of legend titles
 legend_text_face		common style of legend text
 strip_text_face		common style of facet strip labels
 label_text_face		common style of text drawn inside plots
+legend_spacing_mm		common space (mm) between each ggplot2 plot and its legend, and between its legends; a framed legend also keeps its keys this far inside the frame, and a legend inside the panel sits this far from the panel edge
 figure_label_pattern	^fig-(s?[0-9]+)	regular expression: chunk labels matching it belong to a figure; the first group is the figure number (fig-3a -> Figure3, fig-s2b -> FigureS2)
 draft_plot_width_mm	58	starting width for plots without a size yet (round 0)
 draft_plot_height_mm	45	starting height for plots without a size yet (round 0)

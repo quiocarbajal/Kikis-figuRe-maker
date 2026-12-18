@@ -55,6 +55,10 @@ panel_spec_columns <- c(
   "alpha",                 # fixed transparency of layers (0-1)
   "legend_position",       # none, right, left, top, bottom, inside
   "legend_box_layout",     # vertical or horizontal: how several legends are arranged
+  "legend_spacing_mm",     # space between the plot and its legend, and between legends
+                           # (also keys to frame, and inset from the panel edge for an
+                           # inside legend); empty cells take the common value
+                           # (project_settings.tsv)
   "heatmap_font_pt", "heatmap_row_font_pt", "heatmap_col_font_pt",
   "heatmap_cell_border",   # colour name, hex code, or NA for no border
   "euler_label_pt", "euler_quantity_pt", "euler_label_face", "euler_quantity_face",
@@ -169,7 +173,10 @@ apply_project_line_widths <- function(panel_specs, line_width_pt) {
 # project_settings.tsv. At every render, a plot whose own cell in
 # panel_specs.tsv is empty gets the common value, so a size or style from the
 # plot's code never reaches a figure; a value in the plot's row is an exception
-# for that plot. A common setting left empty changes nothing.
+# for that plot. A common setting left empty changes nothing. The space
+# between a ggplot2 plot and its legend follows the same rule: ggplot2 sizes it
+# from its base font, which the toolkit never changes, so small text would
+# otherwise keep an 11 pt plot's 5.8 mm gap.
 common_text_settings <- tribble(
   ~common_setting,     ~value_type,
   "title_pt",          "pt",
@@ -189,7 +196,8 @@ common_text_settings <- tribble(
   "legend_title_face", "face",
   "legend_text_face",  "face",
   "strip_text_face",   "face",
-  "label_text_face",   "face"
+  "label_text_face",   "face",
+  "legend_spacing_mm", "mm"
 )
 
 # The panel_specs.tsv columns each common setting fills, per plot kind. Euler

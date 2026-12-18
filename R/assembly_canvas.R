@@ -52,6 +52,7 @@ box_note_settings <- tribble(
   "transparency",       "alpha",               "number",    "ggplot",
   "legend",             "legend_position",     "legend",    "ggplot",
   "legend layout",      "legend_box_layout",   "legend layout", "ggplot",
+  "legend spacing",     "legend_spacing_mm",   "mm",        "ggplot",
   "title text",         "title_text",          "text",      "ggplot",
   "subtitle text",      "subtitle_text",       "text",      "ggplot",
   "caption text",       "caption_text",        "text",      "ggplot",

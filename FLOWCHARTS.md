@@ -39,7 +39,7 @@ flowchart TD
   pointer --> setup_chunk["Add the setup chunk<br>calls start_figure_assembly()"]
   setup_chunk --> placeholders["Insert placeholders<br>+ figure_style() and wrappers"]
   placeholders --> safety_check["Safety check, once<br>plots identical before and after"]:::stop
-  safety_check --> common_theme["Common text theme<br>one size and style per kind of text"]
+  safety_check --> common_theme["Common text theme<br>one size and style per kind of text,<br>legend spacing"]
   common_theme --> round0["Round 0 layout<br>the assistant proposes sizes"]
 ```
 
