@@ -78,6 +78,7 @@ Code, `specs/` and `annotations/` reproduce every journal figure. `drafting/` ca
    figure_euler_plot <- figure_assembly$figure_euler_plot
    figure_upset <- figure_assembly$figure_upset
    figure_combine <- figure_assembly$figure_combine
+   figure_header_style <- figure_assembly$figure_header_style
    ```
    ````
 
@@ -206,6 +207,76 @@ During exploration, the plots of a figure can come from several reports (`.qmd` 
    ```
 
    During a render, `figure_combine()` runs that code twice: once with the restyled plots, saved as one plot file at the panel's size, and once with the plots as written, shown in the report. The random-number state is reset between the two runs, so later chunks get the same random numbers as with a single run. The trial's Figure 3e chunk combines three Euler plots this way. The combined plot is one panel with one box; its size and settings apply to all its plots alike, and the HTML report shows the combined plot. Such chunks are reported in the render log and by `check_project()`, and they stop a final render when their figure has a working canvas (see "Project checks"). The assistant proposes the combining line; the plots themselves stay as they are.
+
+   **Shared headers.** When the plots of a combined panel repeat part of their titles (e.g. "CTCF WT", "CTCF KO", "CHD4 WT", "CHD4 KO"), the repeated parts can become headers above the plots, each with a line under it that spans the plots it names:
+
+   ```
+          CTCF signal              CHD4 signal
+     ─────────────────────   ─────────────────────
+        WT          KO          WT          KO
+     ─────────   ─────────   ─────────   ─────────
+   ```
+
+   The chunk's combining code draws the headers in R, so they are redrawn with the plots at every render and stay aligned when the box is resized; headers placed in Inkscape, or on the `annotations` layer, stop matching the plots as soon as the box changes size. The assistant proposes the headers (levels and wording) when it sees repeated parts in the titles of a panel's plots, and edits the chunk only after you agree: the plots lose their own titles (`title = NULL` in `labs()`), and the combining call is replaced by the code below. A header can span only plots of one chunk, so plots in separate chunks that share a header are first combined into one chunk and one box. Header text takes the plot's title size and style, and header lines the plot's line width (`figure_header_style()`: the values in the plot's row of `panel_specs.tsv`, else the common title setting and the project line width), so `title` and `lines` on the box card set them. The report shows the headers too.
+
+   ```r
+   figure_combine({
+     plot_list <- ... # the plots, each with figure_style() and without its own title
+     combined_panel <- patchworkGrob(wrap_plots(plot_list, nrow = 1))
+
+     # One row per header, top level first. Each header spans the plots
+     # first_plot to last_plot (numbered left to right); its line runs from the
+     # left edge of the first plot's data area to the right edge of the last one's.
+     shared_headers <- tribble(
+       ~header_level, ~header_text,  ~first_plot, ~last_plot,
+       1,             "CTCF signal", 1,           2,
+       1,             "CHD4 signal", 3,           4,
+       2,             "WT",          1,           1,
+       2,             "KO",          2,           2,
+       2,             "WT",          3,           3,
+       2,             "KO",          4,           4
+     )
+     header_style <- figure_header_style()
+     header_line_gap_mm <- 1.5 # space below each header for its line
+
+     # patchwork names the data area of each plot panel-1, panel-2, ...
+     plot_data_columns <- combined_panel$layout |>
+       dplyr::filter(str_detect(name, "^panel-[0-9]+$")) |>
+       dplyr::arrange(l) |>
+       pull(l)
+
+     # Rows are added at the top, so the lowest header level goes first.
+     for (current_level in sort(unique(shared_headers$header_level), decreasing = TRUE)) {
+       combined_panel <- gtable::gtable_add_rows(combined_panel, unit(header_line_gap_mm, "mm"), pos = 0)
+       combined_panel <- gtable::gtable_add_rows(combined_panel, unit(header_style$text_pt * 1.2, "pt"), pos = 0)
+       level_headers <- shared_headers |> dplyr::filter(header_level == current_level)
+       for (header_index in seq_len(nrow(level_headers))) {
+         first_column <- plot_data_columns[level_headers$first_plot[header_index]]
+         last_column <- plot_data_columns[level_headers$last_plot[header_index]]
+         combined_panel <- gtable::gtable_add_grob(
+           combined_panel,
+           grid::textGrob(level_headers$header_text[header_index],
+                          gp = grid::gpar(fontsize = header_style$text_pt, fontface = header_style$text_face,
+                                          fontfamily = header_style$font_family)),
+           t = 1, l = first_column, r = last_column, clip = "off",
+           name = paste0("header-text-", current_level, "-", header_index)
+         )
+         combined_panel <- gtable::gtable_add_grob(
+           combined_panel,
+           grid::segmentsGrob(x0 = 0, x1 = 1,
+                              y0 = unit(1, "npc") - unit(0.4, "mm"), y1 = unit(1, "npc") - unit(0.4, "mm"),
+                              gp = grid::gpar(lwd = header_style$line_pt * 96 / 72, lineend = "butt")),
+           t = 2, l = first_column, r = last_column, clip = "off",
+           name = paste0("header-line-", current_level, "-", header_index)
+         )
+       }
+     }
+     grid::grid.newpage()
+     grid::grid.draw(combined_panel)
+   })
+   ```
+
+   Each header level takes about 4.5 mm of the box's height at 7 pt (text and line), so the plots get that much less height. Tested on a figure with four heatmaps and three header levels.
 4. **Unique plot ids.** knitr checks chunk labels only within one document. The project checks look for figure labels used by more than one chunk at every render, and the assistant runs them before every "update Figure N" (see "Project checks"). A final render stops on such a label when its figure has a working canvas. While drafting, a duplicate is reported but does not stop the render: the report rendered last overwrites the other report's plot file in `drafting/`, and re-rendering that report restores it.
 5. **Drafting.** Step 3 is unchanged, except that its item 1 means rendering every report that draws a plot of the figure. Do not cache plotting chunks (`cache: true`): a cached chunk may not be re-run when only `panel_specs.tsv` changed, so new settings would not be applied. Heavy computation chunks may be cached.
 6. **Moving a panel** to another letter or figure: ask the assistant, e.g. "move the UMAP to 4b". The assistant first syncs the latest canvases (Step 3, item 4), then renames the chunk label, every reference to it (listed by `find_plot_id_references()`) and the table row, and shows the diff. The report is rendered, by you or by the assistant when the project's rules allow it or you ask, and the assistant builds new rounds of the figures involved. Annotations do not follow a plot to another figure: freehand content and moved elements stay in the old figure. Copy them across in Inkscape, or ask the assistant for fresh copies of the moved elements in the new figure (it clears `moved_placed`).
@@ -231,6 +302,7 @@ During exploration, the plots of a figure can come from several reports (`.qmd` 
 - Base-R plots without a wrapper are sized and placed but not restyled.
 - UpSetR font size is a multiplier (`upset_text_scale`), not points.
 - `& figure_style()` on patchwork objects is untested.
+- Shared headers (see "Several source reports", item 3) are tested above plots in one row. Headers beside rows of plots (rotated text with a vertical line) are not written yet.
 - Text drawn by plots that are not ggplot2, pheatmap, eulerr or UpSetR is not restyled, and neither is a plot in a figure chunk without a placeholder: the common text theme does not reach either.
 - pheatmap draws its title at 1.3 times and its cell numbers at 0.8 times its base size, and the toolkit sets neither (e.g. a 6 pt base gives a 7.8 pt title). `check_figure_svg()` names them when they leave the journal's range; the assistant then offers to redraw the heatmap with ggplot2 (`geom_tile()`, a change to the plotting code that you approve), or to remove the title from the call and add it in Inkscape. pheatmap and UpSetR text has no styles.
 - Image resolution is measured for embedded PNG and JPEG images only; Inkscape stores imported TIFF files as PNG.

@@ -26,6 +26,7 @@ figure_style <- figure_assembly$figure_style
 figure_pheatmap <- figure_assembly$figure_pheatmap
 figure_euler_plot <- figure_assembly$figure_euler_plot
 figure_combine <- figure_assembly$figure_combine
+figure_header_style <- figure_assembly$figure_header_style
 ```
 
 ```{r}

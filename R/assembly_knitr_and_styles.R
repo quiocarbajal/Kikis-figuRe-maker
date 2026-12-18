@@ -8,6 +8,7 @@
 #   UpSetR:        figure_upset(...)            (instead of upset(...))
 #   several plots combined into one panel: figure_combine({ ... }) around the
 #                  chunk's code (the plots keep their own placeholders)
+#   shared headers drawn by a combining chunk: sizes from figure_header_style()
 # Plot size and output folder need no placeholder: they come from
 # panel_specs.tsv, found by the chunk label.
 #
@@ -614,12 +615,34 @@ start_figure_assembly <- function(draft_mode = TRUE,
     return_as_run(run_combining_code())
   }
 
+  # Sizes for text and lines that a chunk draws itself, e.g. shared headers
+  # above the plots of a combined panel: the plot's title size and style (its
+  # row, else the common title setting, else the journal's largest text size)
+  # and its line width (its row, else the project line width). The canvas card
+  # then shows the title setting, so `title` and `lines` on the card set them.
+  figure_header_style <- function(plot_id = current_chunk_label()) {
+    journal_preset <- select_journal_preset(
+      read_journal_presets(file.path(assembly_directory, "settings", "journal_presets.tsv")),
+      project_settings$journal
+    )
+    if (is_rendering()) record_text_columns(assembly_state, plot_id, c("title_pt", "title_face"))
+    list(
+      text_pt = lookup_panel_spec(styling_specs, plot_id, "title_pt",
+                                  default = as.numeric(journal_preset$max_font_pt)),
+      text_face = lookup_panel_spec(styling_specs, plot_id, "title_face", default = "plain"),
+      line_pt = lookup_panel_spec(styling_specs, plot_id, "line_width_pt",
+                                  default = project_line_width_pt(project_settings, journal_preset)),
+      font_family = if (is.null(font_family) || is.na(font_family)) "" else font_family
+    )
+  }
+
   list(
     figure_style = figure_style,
     figure_pheatmap = figure_pheatmap,
     figure_euler_plot = figure_euler_plot,
     figure_upset = figure_upset,
     figure_combine = figure_combine,
+    figure_header_style = figure_header_style,
     panel_specs = panel_specs,
     figure_layout = figure_layout,
     project_settings = project_settings,

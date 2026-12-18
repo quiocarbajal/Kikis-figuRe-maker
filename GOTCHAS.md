@@ -19,3 +19,6 @@ Something in it uses random numbers, e.g. `eulerr::euler()` layouts, jitter, rep
 
 ## A chunk that draws several plots gets only its first plot assembled
 Combine them into one plot at the end of the chunk: `gridExtra::grid.arrange()` for Euler plots, `patchwork::wrap_plots()` for ggplot2 plots, and `grid.arrange()` of each pheatmap's `$gtable` (drawn with `silent = TRUE`). Put the chunk's plotting code inside `figure_combine({ ... })`: without it, each placeholder saves its own plot file, and only the first plot is assembled. Moving the legend to annotations then keeps only the last plot's legend.
+
+## Titles repeated over the plots of a panel don't become shared headers with patchwork or in Inkscape
+patchwork's `plot_annotation()` titles only the whole combined panel, draws no line under a title, and can't span part of the plots. Headers placed in Inkscape or on the `annotations` layer stop matching the plots when a box is resized. Draw the headers in the combining code instead, as rows added above the plots in `patchworkGrob()`'s table (each plot's data area is named `panel-1`, `panel-2`, …), with sizes from `figure_header_style()`: PROTOCOL.md, "Several source reports", item 3. A header can span only plots of one chunk, so plots in separate chunks are combined first.
