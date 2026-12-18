@@ -3,6 +3,24 @@ journal	nature_communications	journal_id from settings/journal_presets.tsv
 final_output_folder	Figures	where journal figures (SVG and PDF) are written, relative to the project folder
 font_family		leave empty to keep each plot's font; set (e.g. Arial) to apply one font to every ggplot2 plot
 line_width_pt		one line width (pt) for axis lines and plot lines in every figure; leave empty to use the journal's default_line_pt
+title_pt		common text size (pt) of plot titles in every figure (also Euler titles); a value in a plot's row of panel_specs.tsv is an exception for that plot
+subtitle_pt		common text size (pt) of plot subtitles
+caption_pt		common text size (pt) of plot captions
+axis_title_pt		common text size (pt) of axis titles
+axis_text_pt		common text size (pt) of axis numbers and values (also pheatmap row and column labels)
+legend_title_pt		common text size (pt) of legend titles
+legend_text_pt		common text size (pt) of legend text (also pheatmap's base size)
+strip_text_pt		common text size (pt) of facet strip labels
+label_text_pt		common text size (pt) of text drawn inside plots: geom_text, geom_label, ggrepel labels, Euler set names and numbers
+title_face		common style of plot titles: plain, bold, italic or bold italic
+subtitle_face		common style of plot subtitles
+caption_face		common style of plot captions
+axis_title_face		common style of axis titles
+axis_text_face		common style of axis numbers and values
+legend_title_face		common style of legend titles
+legend_text_face		common style of legend text
+strip_text_face		common style of facet strip labels
+label_text_face		common style of text drawn inside plots
 figure_label_pattern	^fig-(s?[0-9]+)	regular expression: chunk labels matching it belong to a figure; the first group is the figure number (fig-3a -> Figure3, fig-s2b -> FigureS2)
 draft_plot_width_mm	58	starting width for plots without a size yet (round 0)
 draft_plot_height_mm	45	starting height for plots without a size yet (round 0)

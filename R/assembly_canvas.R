@@ -24,17 +24,25 @@ position_tolerance_mm <- 0.05
 box_note_settings <- tribble(
   ~setting_name,        ~column_name,          ~value_type, ~plot_kind,
   "title",              "title_pt",            "pt",        "ggplot",
+  "title style",        "title_face",          "face",      "ggplot",
   "subtitle",           "subtitle_pt",         "pt",        "ggplot",
+  "subtitle style",     "subtitle_face",       "face",      "ggplot",
   "caption",            "caption_pt",          "pt",        "ggplot",
+  "caption style",      "caption_face",        "face",      "ggplot",
   "axis title",         "axis_title_pt",       "pt",        "ggplot",
+  "axis title style",   "axis_title_face",     "face",      "ggplot",
   "axis text",          "axis_text_pt",        "pt",        "ggplot",
   "axis text style",    "axis_text_face",      "face",      "ggplot",
   "x axis text angle",  "x_text_angle",        "number",    "ggplot",
   "legend title",       "legend_title_pt",     "pt",        "ggplot",
+  "legend title style", "legend_title_face",   "face",      "ggplot",
   "legend text",        "legend_text_pt",      "pt",        "ggplot",
+  "legend text style",  "legend_text_face",    "face",      "ggplot",
   "legend keys",        "legend_key_mm",       "mm",        "ggplot",
   "strip text",         "strip_text_pt",       "pt",        "ggplot",
+  "strip text style",   "strip_text_face",     "face",      "ggplot",
   "labels",             "label_text_pt",       "pt",        "ggplot",
+  "labels style",       "label_text_face",     "face",      "ggplot",
   "axis lines",         "axis_line_pt",        "pt",        "ggplot",
   "grid lines",         "grid_line_pt",        "pt",        "ggplot",
   "lines",              "line_width_pt",       "pt",        "ggplot",
@@ -54,8 +62,11 @@ box_note_settings <- tribble(
   "column labels",      "heatmap_col_font_pt", "pt",        "pheatmap",
   "cell borders",       "heatmap_cell_border", "colour",    "pheatmap",
   "title",              "title_pt",            "pt",        "euler",
+  "title style",        "title_face",          "face",      "euler",
   "labels",             "euler_label_pt",      "pt",        "euler",
+  "labels style",       "euler_label_face",    "face",      "euler",
   "numbers",            "euler_quantity_pt",   "pt",        "euler",
+  "numbers style",      "euler_quantity_face", "face",      "euler",
   "move to annotations", "move_to_annotations", "moved",    "euler",
   "text scale",         "upset_text_scale",    "number",    "upset"
 )
@@ -69,19 +80,35 @@ format_setting_value <- function(stored_value, value_type) {
     "pt" = paste(stored_value, "pt"),
     "mm" = paste(stored_value, "mm"),
     "colour" = if (identical(stored_value, "NA")) "none" else stored_value,
+    "face" = str_replace(stored_value, "\\.", " "),
     stored_value
   )
 }
 
+# Marks a card line whose value comes from the common text theme.
+common_value_marker <- "(common)"
+
 # Note lines for a box: the plot, every setting that has a value, then notes.
-format_box_note_lines <- function(panel_row) {
-  kind_settings <- dplyr::filter(box_note_settings, plot_kind == plot_kind_of(panel_row))
+# A text setting whose cell is empty shows the common value, marked "(common)",
+# for the kinds of text the plot draws (drawn_text_columns, recorded at render).
+format_box_note_lines <- function(panel_row, common_text_theme = NULL, drawn_text_columns = character()) {
+  plot_kind <- plot_kind_of(panel_row)
+  kind_settings <- dplyr::filter(box_note_settings, .data$plot_kind == .env$plot_kind)
   setting_lines <- character()
   for (setting_index in seq_len(nrow(kind_settings))) {
-    stored_value <- panel_row[[kind_settings$column_name[setting_index]]]
+    column_name <- kind_settings$column_name[setting_index]
+    stored_value <- panel_row[[column_name]]
+    value_type <- kind_settings$value_type[setting_index]
     if (!is.na(stored_value) && stored_value != "") {
       setting_lines <- c(setting_lines, paste0(kind_settings$setting_name[setting_index], ": ",
-        format_setting_value(stored_value, kind_settings$value_type[setting_index])))
+                                               format_setting_value(stored_value, value_type)))
+    } else if (!is.null(common_text_theme) && column_name %in% drawn_text_columns) {
+      common_value <- common_value_for_column(common_text_theme, plot_kind, column_name)
+      if (!is.na(common_value)) {
+        setting_lines <- c(setting_lines, paste0(kind_settings$setting_name[setting_index], ": ",
+                                                 format_setting_value(common_value, value_type), " ",
+                                                 common_value_marker))
+      }
     }
   }
   note_text <- coalesce(panel_row$notes, "")
@@ -149,7 +176,8 @@ parse_box_note <- function(note_text, plot_kind) {
   kind_settings <- dplyr::filter(box_note_settings, .data$plot_kind == .env$plot_kind)
   note_lines <- str_trim(str_split_1(coalesce(note_text, ""), "\n"))
   note_lines <- note_lines[note_lines != ""]
-  settings <- tibble(column_name = character(), value = character(), problem = character(), line = character())
+  settings <- tibble(column_name = character(), value = character(), problem = character(), line = character(),
+                     marked_common = logical())
   free_text <- character()
   for (note_line in note_lines) {
     if (str_detect(note_line, "(?i)^(plot|round 0)\\s*:")) next
@@ -161,9 +189,15 @@ parse_box_note <- function(note_text, plot_kind) {
     }
     matched_setting <- dplyr::filter(kind_settings, setting_name == .env$setting_name)
     if (nrow(matched_setting) == 1) {
-      parsed_value <- parse_setting_value(line_parts[1, 3], matched_setting$value_type)
+      # "(common)": the card showed the common value; the value is still read,
+      # so an edited number becomes an exception for this plot.
+      written_value <- line_parts[1, 3]
+      is_marked_common <- str_detect(written_value, fixed(common_value_marker, ignore_case = TRUE))
+      written_value <- str_remove_all(written_value, fixed(common_value_marker, ignore_case = TRUE))
+      parsed_value <- parse_setting_value(written_value, matched_setting$value_type)
       settings <- bind_rows(settings, tibble(column_name = matched_setting$column_name, value = parsed_value$value,
-                                             problem = parsed_value$problem, line = note_line))
+                                             problem = parsed_value$problem, line = note_line,
+                                             marked_common = is_marked_common))
     } else {
       free_text <- c(free_text, note_line) # unknown names are requests for the assistant
     }
@@ -204,6 +238,16 @@ next_working_canvas_path <- function(assembly_directory, figure_name) {
 plot_file_path <- function(assembly_directory, figure_name, plot_id, draft_mode) {
   plot_folder <- if (draft_mode) "plots" else "final_plots"
   file.path(figure_drafting_directory(assembly_directory, figure_name), plot_folder, paste0(plot_id, "-1.svg"))
+}
+
+# Text columns of the kinds of text a plot drew at its latest render (written
+# by its placeholder); empty when none were recorded.
+read_drawn_text_columns <- function(plot_folder_path, plot_id) {
+  text_columns_path <- text_columns_file_path(file.path(plot_folder_path, plot_id))
+  if (!file.exists(text_columns_path)) {
+    return(character())
+  }
+  read_text_table(text_columns_path)$column_name
 }
 
 # ---- Reading a canvas --------------------------------------------------------
@@ -311,7 +355,12 @@ normalise_note <- function(note_text) {
 # from the boxes. A plot moved or resized on the canvas itself (instead of its
 # box) is ignored and listed in moved_plots, so it can be reported: the next
 # round redraws the plot at its box.
-compare_canvas_with_tables <- function(canvas_path, panel_specs, figure_layout, figure_name) {
+# A card line marked "(common)" for a plot whose cell is empty matches when it
+# still shows the common value (common_text_theme, by default read from the
+# project's project_settings.tsv); an edited value is a difference, written to
+# the table as an exception for that plot.
+compare_canvas_with_tables <- function(canvas_path, panel_specs, figure_layout, figure_name,
+                                       common_text_theme = read_project_common_text_theme("figure_assembly")) {
   canvas_boxes <- read_canvas_boxes(canvas_path)
   plot_positions <- read_canvas_plot_positions(canvas_path)
   geometry_fields <- c("x_mm", "y_mm", "width_mm", "height_mm")
@@ -357,12 +406,25 @@ compare_canvas_with_tables <- function(canvas_path, panel_specs, figure_layout, 
         ))
         next
       }
-      values_match <- identical(coalesce(table_value, ""), coalesce(setting_row$value, "")) ||
-        isTRUE(abs(suppressWarnings(as.numeric(table_value)) - suppressWarnings(as.numeric(setting_row$value))) < 1e-9)
+      shown_as_common <- isTRUE(setting_row$marked_common) && coalesce(table_value, "") == ""
+      expected_value <- if (shown_as_common) {
+        common_value_for_column(common_text_theme, plot_kind_of(panel_row), setting_row$column_name)
+      } else {
+        table_value
+      }
+      values_match <- identical(coalesce(expected_value, ""), coalesce(setting_row$value, "")) ||
+        isTRUE(abs(suppressWarnings(as.numeric(expected_value)) - suppressWarnings(as.numeric(setting_row$value))) < 1e-9) ||
+        (shown_as_common && is.na(setting_row$value)) # "–" on a common line: stays common
       if (!values_match) {
         field_differences <- bind_rows(field_differences, tibble(
           plot_id = canvas_box$plot_id, field = setting_row$column_name, table_value = table_value,
-          canvas_value = setting_row$value, source = "box setting"
+          canvas_value = setting_row$value,
+          source = if (shown_as_common) {
+            paste0("box setting; the common value is ", coalesce(expected_value, "not set"),
+                   ", so this becomes an exception for this plot")
+          } else {
+            "box setting"
+          }
         ))
       }
     }
@@ -439,7 +501,7 @@ format_moved_plots <- function(canvas_comparison) {
 
 # Used by start_figure_assembly(draft_mode = FALSE): nothing is chosen silently.
 stop_if_canvases_disagree_with_tables <- function(assembly_directory, panel_specs, figure_layout,
-                                                  on_canvas_mismatch) {
+                                                  on_canvas_mismatch, common_text_theme) {
   figure_names <- unique(na.omit(panel_specs$figure))
   for (figure_name in figure_names) {
     canvas_path <- latest_working_canvas(assembly_directory, figure_name)
@@ -448,7 +510,7 @@ stop_if_canvases_disagree_with_tables <- function(assembly_directory, panel_spec
       next
     }
     canvas_comparison <- compare_canvas_with_tables(
-      canvas_path, dplyr::filter(panel_specs, figure == figure_name), figure_layout, figure_name
+      canvas_path, dplyr::filter(panel_specs, figure == figure_name), figure_layout, figure_name, common_text_theme
     )
     moved_plot_report <- format_moved_plots(canvas_comparison)
     if (!has_canvas_differences(canvas_comparison) && length(moved_plot_report) > 0) {
@@ -621,7 +683,7 @@ insert_svglite_content <- function(parent_node, svg_path, group_id, group_label,
 # placed only once: panel_specs.tsv records it in moved_placed, and from then
 # on it is yours (moved, ungrouped, edited or deleted, it is never re-added).
 # Returns the elements placed by this call.
-add_moved_elements <- function(annotations_layer, panel_row, plot_folder_path) {
+add_moved_elements <- function(annotations_layer, panel_row, plot_folder_path, common_text_theme = NULL) {
   moved_elements <- parse_moved_elements(panel_row$move_to_annotations)
   already_placed <- parse_moved_elements(panel_row$moved_placed)
   moved_elements <- setdiff(moved_elements, already_placed)
@@ -660,7 +722,11 @@ add_moved_elements <- function(annotations_layer, panel_row, plot_folder_path) {
     newly_placed <- c(newly_placed, unique(labels_to_place$element))
     # Start below the box's note card, so the words are visible on the working
     # canvas, and wrap into further columns instead of running out of the box.
-    note_card_height_mm <- length(format_box_note_lines(panel_row)) * point_to_millimetre(6) * 1.25 + 1.5
+    card_lines <- format_box_note_lines(panel_row, common_text_theme,
+                                        read_drawn_text_columns(plot_folder_path, panel_row$plot_id))
+    note_card_height_mm <- length(card_lines) * point_to_millimetre(6) * 1.25 + 1.5
+    # Moved words are sized as the render sized them: the plot's value, else the common one.
+    sized_row <- if (is.null(common_text_theme)) panel_row else apply_common_text_theme(panel_row, common_text_theme)
     box_bottom <- box_y + as.numeric(panel_row$height_mm)
     first_row_y <- box_y + note_card_height_mm + 3
     column_x <- box_x + 2
@@ -669,7 +735,7 @@ add_moved_elements <- function(annotations_layer, panel_row, plot_folder_path) {
       label_row <- labels_to_place[label_index, ]
       size_column <- switch(label_row$label_kind, "set name" = "euler_label_pt", "point label" = "label_text_pt",
                             "strip_text_pt")
-      label_pt <- coalesce(as.numeric(panel_row[[size_column]]), 6)
+      label_pt <- coalesce(as.numeric(sized_row[[size_column]]), 6)
       label_size_mm <- point_to_millimetre(label_pt)
       row_step_mm <- label_size_mm * 1.6
       if (row_y + label_size_mm > box_bottom - 1 && row_y > first_row_y) {
@@ -772,6 +838,7 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
   )
   panel_specs <- read_panel_specs(file.path(assembly_directory, "specs", "panel_specs.tsv"))
   figure_layout <- read_figure_layout(file.path(assembly_directory, "specs", "figure_layout.tsv"))
+  common_text_theme <- read_common_text_theme(project_settings)
   figure_panels <- dplyr::filter(panel_specs, figure == figure_name)
   if (nrow(figure_panels) == 0) {
     stop("panel_specs.tsv has no rows for ", figure_name, ".", call. = FALSE)
@@ -784,7 +851,8 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
   if (canvas_purpose == "journal") {
     canvas_path <- latest_working_canvas(assembly_directory, figure_name)
     if (!is.na(canvas_path)) {
-      canvas_comparison <- compare_canvas_with_tables(canvas_path, figure_panels, figure_layout, figure_name)
+      canvas_comparison <- compare_canvas_with_tables(canvas_path, figure_panels, figure_layout, figure_name,
+                                                      common_text_theme)
       if (has_canvas_differences(canvas_comparison)) {
         stop(format_canvas_comparison(canvas_comparison),
              "\nThe journal figure was not built. Update the tables from the canvas first, or keep the ",
@@ -799,7 +867,8 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
   if (canvas_purpose == "working") {
     canvas_path <- latest_working_canvas(assembly_directory, figure_name)
     if (!is.na(canvas_path)) {
-      unread_notes <- compare_canvas_with_tables(canvas_path, figure_panels, figure_layout, figure_name)$differences |>
+      unread_notes <- compare_canvas_with_tables(canvas_path, figure_panels, figure_layout, figure_name,
+                                                 common_text_theme)$differences |>
         dplyr::filter(field == "notes", canvas_value != "")
       if (nrow(unread_notes) > 0) {
         stop("Notes on ", canvas_path, " are not in panel_specs.tsv yet:\n",
@@ -865,7 +934,8 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
                                 if (canvas_purpose == "working") "plots" else "final_plots")
   newly_placed_elements <- list()
   for (panel_index in seq_len(nrow(figure_panels))) {
-    newly_placed <- add_moved_elements(annotations_layer, figure_panels[panel_index, ], plot_folder_path)
+    newly_placed <- add_moved_elements(annotations_layer, figure_panels[panel_index, ], plot_folder_path,
+                                       common_text_theme)
     if (length(newly_placed) > 0) newly_placed_elements[[figure_panels$plot_id[panel_index]]] <- newly_placed
   }
 
@@ -885,7 +955,8 @@ build_figure_canvas <- function(figure_name, canvas_purpose = c("working", "jour
         "width" = panel_row$width_mm, "height" = panel_row$height_mm,
         "style" = "fill:#1f77b4;fill-opacity:0.10;stroke:none"
       ))
-      note_lines <- format_box_note_lines(panel_row)
+      note_lines <- format_box_note_lines(panel_row, common_text_theme,
+                                          read_drawn_text_columns(plot_folder_path, panel_row$plot_id))
       note_line_spacing_mm <- note_font_mm * 1.25
       # White card behind the note so it stays readable over the plot, starting
       # 4 mm in from the left so the panel letter stays visible. Its size is

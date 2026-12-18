@@ -25,7 +25,8 @@
 #   panel size (make_assembly_copy_device()).
 #
 # Every placeholder changes only settings from a fixed, permitted list of
-# appearance settings. Without a table entry, a placeholder changes nothing.
+# appearance settings. Without a table entry or a common text setting
+# (project_settings.tsv), a placeholder changes nothing.
 # Outside a render (chunks run by hand), placeholders change nothing either:
 # table settings are chosen for the figure's width_mm x height_mm, which only
 # a render uses, so the plot is shown as its own code draws it.
@@ -100,9 +101,11 @@ build_appearance_theme <- function(panel_specs, plot_id, font_family, plot) {
   for (spec_field in names(theme_text_elements)) {
     font_pt <- lookup_panel_spec(panel_specs, plot_id, spec_field, default = NA_real_)
     if (!is.na(font_pt)) add_text_property(theme_text_elements[[spec_field]], list(size = font_pt))
+    # Each size column has a style column of the same name (title_pt -> title_face).
+    font_face <- lookup_panel_spec(panel_specs, plot_id, str_replace(spec_field, "_pt$", "_face"),
+                                   default = NA_character_)
+    if (!is.na(font_face)) add_text_property(theme_text_elements[[spec_field]], list(face = font_face))
   }
-  axis_text_face <- lookup_panel_spec(panel_specs, plot_id, "axis_text_face", default = NA_character_)
-  if (!is.na(axis_text_face)) add_text_property(axis_sides("axis.text"), list(face = axis_text_face))
   x_text_angle <- lookup_panel_spec(panel_specs, plot_id, "x_text_angle", default = NA_real_)
   if (!is.na(x_text_angle) && x_text_angle != 0) {
     # Rotated labels end at their tick: right-aligned, and centred on the tick at 90 degrees.
@@ -178,6 +181,7 @@ layer_mapped_aesthetics <- function(plot_layer, plot_mapping) {
 apply_permitted_layer_settings <- function(plot, panel_specs, plot_id) {
   point_size_ggplot <- lookup_panel_spec(panel_specs, plot_id, "point_size_ggplot", default = NA_real_)
   label_text_pt <- lookup_panel_spec(panel_specs, plot_id, "label_text_pt", default = NA_real_)
+  label_text_face <- lookup_panel_spec(panel_specs, plot_id, "label_text_face", default = NA_character_)
   line_width_pt <- lookup_panel_spec(panel_specs, plot_id, "line_width_pt", default = NA_real_)
   fixed_alpha <- lookup_panel_spec(panel_specs, plot_id, "alpha", default = NA_real_)
   complete_plot_theme <- if (!is.na(point_size_ggplot)) complete_theme(plot$theme) else NULL
@@ -189,6 +193,9 @@ apply_permitted_layer_settings <- function(plot, panel_specs, plot_id) {
     new_settings <- list()
     if (is_text_layer && !is.na(label_text_pt)) {
       new_settings$size <- font_pt_to_geom_text_size(label_text_pt)
+    }
+    if (is_text_layer && !is.na(label_text_face)) {
+      new_settings$fontface <- label_text_face
     }
     if (!is_text_layer && !is.na(point_size_ggplot) && inherits(original_layer$geom, "GeomPoint")) {
       new_settings$size <- point_size_ggplot
@@ -325,6 +332,9 @@ make_chunk_option_hook <- function(panel_specs, project_settings, assembly_direc
     assembly_state$output_prefixes[[plot_id]] <- file.path(assembly_directory, "drafting", figure_name,
                                                            plot_folder, plot_id)
     assembly_state$moved_labels[[plot_id]] <- NULL
+    # The kinds of text drawn are recorded afresh at each render (only placeholders record them).
+    assembly_state$text_columns[[plot_id]] <- NULL
+    unlink(text_columns_file_path(assembly_state$output_prefixes[[plot_id]]))
     assembly_state$assembly_copy_counts[[plot_id]] <- 0L
     # Turns on the plot-count check after the chunk (make_plot_count_hook()).
     chunk_options$figure_assembly_plot_count <- figure_name
@@ -376,6 +386,10 @@ start_figure_assembly <- function(draft_mode = TRUE,
   project_settings <- read_project_settings(file.path(assembly_directory, "settings", "project_settings.tsv"))
   panel_specs <- read_panel_specs(file.path(assembly_directory, "specs", "panel_specs.tsv"))
   figure_layout <- read_figure_layout(file.path(assembly_directory, "specs", "figure_layout.tsv"))
+  # The placeholders draw with the common text theme in every empty text cell
+  # (never written back); a value in a plot's row stays an exception.
+  common_text_theme <- read_common_text_theme(project_settings)
+  styling_specs <- apply_common_text_theme(panel_specs, common_text_theme)
 
   # Reports, labels and plot files (assembly_project_checks.R); findings go to
   # the render log and to this report's file in drafting/project_checks/.
@@ -387,7 +401,8 @@ start_figure_assembly <- function(draft_mode = TRUE,
     # Its messages and its stop reason are also recorded in drafting/project_checks/:
     # from the hidden setup chunk they reach neither the report nor the render log.
     withCallingHandlers(
-      stop_if_canvases_disagree_with_tables(assembly_directory, panel_specs, figure_layout, on_canvas_mismatch),
+      stop_if_canvases_disagree_with_tables(assembly_directory, panel_specs, figure_layout, on_canvas_mismatch,
+                                            common_text_theme),
       message = function(canvas_message) record_render_event(assembly_directory, conditionMessage(canvas_message)),
       error = function(canvas_error) {
         record_render_event(assembly_directory, paste0("Final render stopped before anything was drawn: ",
@@ -400,6 +415,7 @@ start_figure_assembly <- function(draft_mode = TRUE,
   assembly_state <- new.env()
   assembly_state$output_prefixes <- list()
   assembly_state$moved_labels <- list()
+  assembly_state$text_columns <- list()
   assembly_state$assembly_copy_counts <- list()
 
   if (is_rendering()) {
@@ -416,7 +432,7 @@ start_figure_assembly <- function(draft_mode = TRUE,
   font_family <- project_settings$font_family
 
   figure_style <- function(plot_id = current_chunk_label()) {
-    structure(list(plot_id = plot_id, panel_specs = panel_specs, font_family = font_family,
+    structure(list(plot_id = plot_id, panel_specs = styling_specs, font_family = font_family,
                    assembly_state = assembly_state),
               class = "figure_style_request")
   }
@@ -435,10 +451,11 @@ start_figure_assembly <- function(draft_mode = TRUE,
       heatmap_col_font_pt = "fontsize_col"
     )
     for (spec_field in names(permitted_arguments)) {
-      font_pt <- lookup_panel_spec(panel_specs, plot_id, spec_field, default = NA_real_)
+      font_pt <- lookup_panel_spec(styling_specs, plot_id, spec_field, default = NA_real_)
       if (!is.na(font_pt)) pheatmap_arguments[[permitted_arguments[[spec_field]]]] <- font_pt
     }
-    cell_border <- lookup_panel_spec(panel_specs, plot_id, "heatmap_cell_border", default = NULL)
+    record_text_columns(assembly_state, plot_id, names(permitted_arguments))
+    cell_border <- lookup_panel_spec(styling_specs, plot_id, "heatmap_cell_border", default = NULL)
     if (!is.null(cell_border)) pheatmap_arguments$border_color <- cell_border
     # pheatmap measures text on a hidden device of its own and then switches to
     # another open device, so it builds the heatmap without drawing it, and the
@@ -472,41 +489,61 @@ start_figure_assembly <- function(draft_mode = TRUE,
       return(plot(euler_fit, ...))
     }
     plot_arguments <- list(...)
-    set_euler_fontsize <- function(current_setting, font_pt) {
-      if (is.na(font_pt) || isFALSE(current_setting)) {
+    # eulerr text settings are lists of graphical parameters; a style is given
+    # as eulerr's numeric font (1 plain, 2 bold, 3 italic, 4 bold italic).
+    euler_text_settings <- function(column_prefix) {
+      font_pt <- lookup_panel_spec(styling_specs, plot_id, paste0(column_prefix, "_pt"), default = NA_real_)
+      font_face <- lookup_panel_spec(styling_specs, plot_id, paste0(column_prefix, "_face"), default = NA_character_)
+      compact(list(fontsize = if (!is.na(font_pt)) font_pt,
+                   font = if (!is.na(font_face)) match(font_face, c("plain", "bold", "italic", "bold.italic"))))
+    }
+    set_euler_text <- function(current_setting, new_settings) {
+      if (length(new_settings) == 0 || isFALSE(current_setting)) {
         return(current_setting)
       }
       if (is.null(current_setting) || isTRUE(current_setting)) {
-        return(list(fontsize = font_pt))
+        return(new_settings)
       }
-      modifyList(current_setting, list(fontsize = font_pt))
+      # A style written as fontface in the call would compete with font.
+      if (!is.null(new_settings$font)) current_setting$fontface <- NULL
+      modifyList(current_setting, new_settings)
     }
-    euler_label_pt <- lookup_panel_spec(panel_specs, plot_id, "euler_label_pt", default = NA_real_)
-    euler_quantity_pt <- lookup_panel_spec(panel_specs, plot_id, "euler_quantity_pt", default = NA_real_)
-    if (!is.na(euler_label_pt)) {
-      plot_arguments$labels <- set_euler_fontsize(plot_arguments$labels, euler_label_pt)
+    euler_text_columns <- character()
+    # eulerr's default draws set names only without a legend (labels = identical(legend, FALSE)).
+    labels_by_default <- is.null(plot_arguments$legend) || isFALSE(plot_arguments$legend)
+    if (is.null(plot_arguments$labels) && !labels_by_default) plot_arguments$labels <- FALSE
+    if (!isFALSE(plot_arguments$labels)) {
+      euler_text_columns <- c(euler_text_columns, "euler_label_pt", "euler_label_face")
+      plot_arguments$labels <- set_euler_text(plot_arguments$labels, euler_text_settings("euler_label"))
     }
     # Set names moved to annotations: drawn without them, names recorded for the canvas.
-    moved_elements <- parse_moved_elements(lookup_panel_spec(panel_specs, plot_id, "move_to_annotations",
+    moved_elements <- parse_moved_elements(lookup_panel_spec(styling_specs, plot_id, "move_to_annotations",
                                                              default = NA_character_))
     if ("set names" %in% moved_elements && !isFALSE(plot_arguments$labels)) {
       record_moved_labels(assembly_state, plot_id, rownames(euler_fit$ellipses), "set name")
       plot_arguments$labels <- FALSE
     }
     # Quantities are shown only when the original call enables them.
-    if (!is.na(euler_quantity_pt) && !is.null(plot_arguments$quantities)) {
-      plot_arguments$quantities <- set_euler_fontsize(plot_arguments$quantities, euler_quantity_pt)
+    if (!is.null(plot_arguments$quantities) && !isFALSE(plot_arguments$quantities)) {
+      euler_text_columns <- c(euler_text_columns, "euler_quantity_pt", "euler_quantity_face")
+      plot_arguments$quantities <- set_euler_text(plot_arguments$quantities, euler_text_settings("euler_quantity"))
     }
-    # Title (main): only resized, its wording stays as written in the call.
-    # eulerr multiplies the title's fontsize by cex (1.5 by default), so cex is set to 1.
-    euler_title_pt <- lookup_panel_spec(panel_specs, plot_id, "title_pt", default = NA_real_)
-    if (!is.na(euler_title_pt) && !is.null(plot_arguments$main)) {
-      plot_arguments$main <- if (is.list(plot_arguments$main)) {
-        modifyList(plot_arguments$main, list(fontsize = euler_title_pt, cex = 1))
-      } else {
-        list(label = plot_arguments$main, fontsize = euler_title_pt, cex = 1)
+    # Title (main): only resized and restyled, its wording stays as written in
+    # the call. eulerr multiplies the title's fontsize by cex (1.5 by default),
+    # so cex is set to 1 when the size is set.
+    title_settings <- euler_text_settings("title")
+    if (!is.null(title_settings$fontsize)) title_settings$cex <- 1
+    if (!is.null(plot_arguments$main)) {
+      euler_text_columns <- c(euler_text_columns, "title_pt", "title_face")
+      if (length(title_settings) > 0) {
+        plot_arguments$main <- if (is.list(plot_arguments$main)) {
+          set_euler_text(plot_arguments$main, title_settings)
+        } else {
+          c(list(label = plot_arguments$main), title_settings)
+        }
       }
     }
+    record_text_columns(assembly_state, plot_id, euler_text_columns)
     if (placeholder_run(assembly_state) == "assembly_run") {
       return(do.call(plot, c(list(euler_fit), plot_arguments))) # combined by figure_combine()
     }
@@ -617,6 +654,51 @@ record_moved_labels <- function(assembly_state, plot_id, labels, label_kind) {
   invisible(TRUE)
 }
 
+# ---- Kinds of text a plot draws --------------------------------------------------
+
+# Records the panel_specs.tsv text columns (sizes and styles) of the kinds of
+# text an assembly copy draws, in <plot_id>-text-columns.tsv next to the plot
+# file. The canvas cards show common values only for these, so a card lists
+# no common subtitle size for a plot without a subtitle. Nothing is written
+# outside a knitr render of a figure chunk.
+record_text_columns <- function(assembly_state, plot_id, text_columns) {
+  output_prefix <- assembly_state$output_prefixes[[plot_id]]
+  if (is.null(output_prefix)) {
+    return(invisible(FALSE))
+  }
+  assembly_state$text_columns[[plot_id]] <- union(assembly_state$text_columns[[plot_id]], text_columns)
+  dir.create(dirname(output_prefix), recursive = TRUE, showWarnings = FALSE)
+  write_tsv(tibble(column_name = assembly_state$text_columns[[plot_id]]), text_columns_file_path(output_prefix))
+  invisible(TRUE)
+}
+
+text_columns_file_path <- function(output_prefix) paste0(output_prefix, "-text-columns.tsv")
+
+# Size and style columns for each kind of text a ggplot2 plot draws, read from
+# the built plot (needs an open graphics device, as when the plot is drawn).
+ggplot_text_columns_drawn <- function(plot) {
+  # Warnings and messages of the build (e.g. removed rows) come once, when the plot is drawn.
+  plot_table <- suppressMessages(suppressWarnings(ggplotGrob(plot)))
+  drawn_parts <- plot_table$layout$name[!vapply(plot_table$grobs, inherits, TRUE, "zeroGrob")]
+  complete_plot_theme <- complete_theme(plot$theme)
+  # Axes are kept as parts even when their text is switched off (e.g. theme_void()).
+  axis_text_drawn <- any(str_starts(drawn_parts, "axis-")) &&
+    (element_is_drawn(complete_plot_theme, "axis.text.x") || element_is_drawn(complete_plot_theme, "axis.text.y"))
+  legend_drawn <- any(str_starts(drawn_parts, "guide-box"))
+  kinds_drawn <- c(
+    title = "title" %in% drawn_parts,
+    subtitle = "subtitle" %in% drawn_parts,
+    caption = "caption" %in% drawn_parts,
+    axis_title = any(str_detect(drawn_parts, "^(xlab|ylab)-")),
+    axis_text = axis_text_drawn,
+    legend_title = legend_drawn,
+    legend_text = legend_drawn,
+    strip_text = any(str_starts(drawn_parts, "strip-")),
+    label_text = any(vapply(plot$layers, \(plot_layer) inherits(plot_layer$geom, text_geom_classes), TRUE))
+  )
+  as.vector(rbind(paste0(names(kinds_drawn)[kinds_drawn], "_pt"), paste0(names(kinds_drawn)[kinds_drawn], "_face")))
+}
+
 # Saves the plot's legend (keys and text, already restyled) as its own SVG.
 save_plot_legend <- function(plot, legend_path) {
   plot_table <- ggplotGrob(plot)
@@ -684,6 +766,11 @@ add_figure_style_to_plot <- function(object, plot, ...) {
   moved_elements <- parse_moved_elements(lookup_panel_spec(object$panel_specs, object$plot_id,
                                                            "move_to_annotations", default = NA_character_))
   output_prefix <- object$assembly_state$output_prefixes[[object$plot_id]]
+  # Kinds of text the plot draws, before elements move to annotations (moved
+  # legends and labels keep their table sizes). Read where a device is open.
+  plot_before_moving <- restyled_plot
+  record_drawn_text <- \() record_text_columns(object$assembly_state, object$plot_id,
+                                               ggplot_text_columns_drawn(plot_before_moving))
   plot_with_moved_legend <- NULL
   if ("legend" %in% moved_elements) {
     plot_with_moved_legend <- restyled_plot # its legend is saved with the assembly copy below
@@ -710,6 +797,7 @@ add_figure_style_to_plot <- function(object, plot, ...) {
   }
   if (placeholder_run(object$assembly_state) == "assembly_run") {
     # Inside figure_combine(): the combined panel's SVG device is open.
+    record_drawn_text()
     if (!is.null(plot_with_moved_legend)) {
       save_plot_legend(plot_with_moved_legend, paste0(output_prefix, "-moved-legend.svg"))
     }
@@ -718,6 +806,7 @@ add_figure_style_to_plot <- function(object, plot, ...) {
   draw_assembly_copy(next_assembly_copy(object$assembly_state, object$panel_specs, object$plot_id), \() {
     # Measured while the assembly copy's SVG device is open, so the legend's
     # text is sized like the plot's.
+    record_drawn_text()
     if (!is.null(plot_with_moved_legend)) {
       save_plot_legend(plot_with_moved_legend, paste0(output_prefix, "-moved-legend.svg"))
     }

@@ -35,6 +35,9 @@ measure_text_sizes <- function(svg_document) {
       text_content = str_trunc(str_squish(paste(xml_text(xml_find_all(text_node, "./text()")), collapse = "")), 40),
       layer = coalesce(xml_attr(xml_find_first(text_node, "ancestor::*[@*[local-name()='groupmode']='layer'][1]"),
                                 "label"), NA_character_),
+      # The plot a text belongs to: its plot group on the plots layer (NA elsewhere).
+      plot_id = str_remove(coalesce(xml_attr(xml_find_first(text_node, "ancestor::*[starts-with(@id, 'plot__')][1]"),
+                                             "id"), NA_character_), "^plot__"),
       font_family = str_remove_all(coalesce(read_inherited_style_property(text_node, "font-family"), NA_character_), "[\"']"),
       effective_font_pt = round(font_size_user_units * scale_summary$uniform_scale *
                                   page_geometry$millimetres_per_user_unit / millimetres_per_point, 2),
@@ -192,15 +195,13 @@ check_figure_svg <- function(svg_path, journal_preset, ignore_layers = "boxes") 
   if (!is.na(minimum_font_pt) && any(text_sizes$effective_font_pt < minimum_font_pt - 0.05, na.rm = TRUE)) {
     small_text <- dplyr::filter(text_sizes, effective_font_pt < minimum_font_pt - 0.05)
     issues <- add_issue(issues, "error", "font below journal minimum", sprintf(
-      "%d text items below %.1f pt (smallest %.2f pt, e.g. \"%s\")", nrow(small_text), minimum_font_pt,
-      min(small_text$effective_font_pt), small_text$text_content[which.min(small_text$effective_font_pt)]))
+      "%d text items below %.1f pt: %s", nrow(small_text), minimum_font_pt, describe_text_items(small_text)))
   }
   if (!is.na(maximum_font_pt) && any(text_sizes$effective_font_pt > maximum_font_pt + 0.05 &
                                      text_sizes$layer != "panel_letters", na.rm = TRUE)) {
     large_text <- dplyr::filter(text_sizes, effective_font_pt > maximum_font_pt + 0.05, layer != "panel_letters")
     issues <- add_issue(issues, "warning", "font above journal maximum", sprintf(
-      "%d text items above %.1f pt (largest %.2f pt)", nrow(large_text), maximum_font_pt,
-      max(large_text$effective_font_pt)))
+      "%d text items above %.1f pt: %s", nrow(large_text), maximum_font_pt, describe_text_items(large_text)))
   }
   if (any(text_sizes$is_stretched)) {
     issues <- add_issue(issues, "error", "stretched text", sprintf(
@@ -295,6 +296,24 @@ check_figure_svg <- function(svg_path, journal_preset, ignore_layers = "boxes") 
       "Page is %.1f mm tall; journal maximum is %.0f mm", page_geometry$page_height_mm, maximum_height_mm))
   }
   list(issues = issues, text_sizes = text_sizes, line_widths = line_widths, raster_images = raster_images)
+}
+
+# Names where out-of-range text is: one entry per plot (or layer, for text
+# outside plots) and size, with an example, e.g.
+# 'fig-6f-forest: 1 at 11 pt ("Odds ratio")'. At most 12 entries.
+describe_text_items <- function(text_items) {
+  text_groups <- text_items |>
+    mutate(location = coalesce(plot_id, paste(layer, "layer"))) |>
+    dplyr::summarise(item_count = n(), example_text = first(text_content),
+                     .by = c(location, effective_font_pt)) |>
+    dplyr::arrange(location, effective_font_pt)
+  group_descriptions <- sprintf("%s: %d at %s pt (\"%s\")", text_groups$location, text_groups$item_count,
+                                format(text_groups$effective_font_pt), text_groups$example_text)
+  if (length(group_descriptions) > 12) {
+    group_descriptions <- c(group_descriptions[1:12], sprintf("and %d more groups (see text_sizes)",
+                                                              length(group_descriptions) - 12))
+  }
+  paste(group_descriptions, collapse = "; ")
 }
 
 # Short per-layer summary of the effective font sizes.

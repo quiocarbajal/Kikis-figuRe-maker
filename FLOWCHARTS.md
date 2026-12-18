@@ -39,7 +39,8 @@ flowchart TD
   pointer --> setup_chunk["Add the setup chunk<br>calls start_figure_assembly()"]
   setup_chunk --> placeholders["Insert placeholders<br>+ figure_style() and wrappers"]
   placeholders --> safety_check["Safety check, once<br>plots identical before and after"]:::stop
-  safety_check --> round0["Round 0 layout<br>the assistant proposes sizes"]
+  safety_check --> common_theme["Common text theme<br>one size and style per kind of text"]
+  common_theme --> round0["Round 0 layout<br>the assistant proposes sizes"]
 ```
 
 ## 3. Drafting loop
@@ -89,7 +90,7 @@ flowchart TD
 | Box-note parsing | Code | Each sync | Known setting names are applied exactly; unreadable values are reported as "NOT applied". |
 | Appearance-only rule | Assistant | Each sync, for free-text notes | Refuses analysis changes and flags wording that contains values computed from the data. |
 | Canvas vs tables | Code | Each sync, start of a final render, journal build | Positions and sizes come only from the boxes; a plot moved on the canvas itself is reported and ignored. The final render stops unless you choose `use_table`; the journal build is refused. The final-render result is recorded in the figures document's findings file. |
-| `check_figure_svg()` | Code | After each build, and at the end | Reports font sizes, line widths, fonts, flowed text, linked images, image dpi, stretching and page size. |
+| `check_figure_svg()` | Code | After each build, and at the end | Reports font sizes (naming the plot of any text outside the journal's range), line widths, fonts, flowed text, linked images, image dpi, stretching and page size. |
 | `check_pdf_fonts()` | Code | After the PDF export | Reports text turned into outlines and fonts that are not embedded. |
 
 ## 6. Panels not drawn by R

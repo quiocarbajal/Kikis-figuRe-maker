@@ -38,11 +38,15 @@ panel_spec_columns <- c(
   "plot_kind",             # ggplot, pheatmap, euler, upset, external (sets the box's setting names)
   "x_mm", "y_mm",          # top-left corner of the plot on the figure page
   "width_mm", "height_mm", # physical size of the whole plot
+  # Text sizes (pt) and styles (plain, bold, italic, bold.italic). Empty cells
+  # take the project's common text theme (project_settings.tsv).
   "title_pt", "subtitle_pt", "caption_pt", "axis_title_pt", "axis_text_pt",
-  "axis_text_face",        # plain, bold, italic, bold.italic
+  "title_face", "subtitle_face", "caption_face", "axis_title_face", "axis_text_face",
   "x_text_angle",          # rotation of x-axis tick labels in degrees (e.g. 45, 90)
-  "legend_title_pt", "legend_text_pt", "legend_key_mm", "strip_text_pt",
+  "legend_title_pt", "legend_text_pt", "legend_title_face", "legend_text_face", "legend_key_mm",
+  "strip_text_pt", "strip_text_face",
   "label_text_pt",         # text drawn by layers: geom_text, geom_label, ggrepel
+  "label_text_face",
   "axis_line_pt",          # axis lines and ticks (only where the plot draws them)
   "grid_line_pt",          # panel grid lines (only where the plot draws them)
   "line_width_pt",         # lines drawn by layers (geom_line, geom_errorbar, ...)
@@ -53,8 +57,8 @@ panel_spec_columns <- c(
   "legend_box_layout",     # vertical or horizontal: how several legends are arranged
   "heatmap_font_pt", "heatmap_row_font_pt", "heatmap_col_font_pt",
   "heatmap_cell_border",   # colour name, hex code, or NA for no border
-  "euler_label_pt", "euler_quantity_pt",
-  "upset_text_scale",      # UpSetR text.scale multiplier
+  "euler_label_pt", "euler_quantity_pt", "euler_label_face", "euler_quantity_face",
+  "upset_text_scale",     # UpSetR text.scale multiplier
   "title_text", "subtitle_text", "caption_text", # ggplot2 label wording; a typed \n = line break
   "x_title_text", "y_title_text",
   "letter_dx_mm", "letter_dy_mm", # panel-letter offset from the plot corner
@@ -155,6 +159,107 @@ apply_project_line_widths <- function(panel_specs, line_width_pt) {
   for (column_name in c("axis_line_pt", "grid_line_pt", "line_width_pt")) {
     is_empty <- is.na(panel_specs[[column_name]]) | panel_specs[[column_name]] == ""
     panel_specs[[column_name]][is_ggplot_row & is_empty] <- format(line_width_pt)
+  }
+  panel_specs
+}
+
+# ---- Common text theme -------------------------------------------------------
+
+# One size (pt) and one style per kind of text, for every figure, set in
+# project_settings.tsv. At every render, a plot whose own cell in
+# panel_specs.tsv is empty gets the common value, so a size or style from the
+# plot's code never reaches a figure; a value in the plot's row is an exception
+# for that plot. A common setting left empty changes nothing.
+common_text_settings <- tribble(
+  ~common_setting,     ~value_type,
+  "title_pt",          "pt",
+  "subtitle_pt",       "pt",
+  "caption_pt",        "pt",
+  "axis_title_pt",     "pt",
+  "axis_text_pt",      "pt",
+  "legend_title_pt",   "pt",
+  "legend_text_pt",    "pt",
+  "strip_text_pt",     "pt",
+  "label_text_pt",     "pt",
+  "title_face",        "face",
+  "subtitle_face",     "face",
+  "caption_face",      "face",
+  "axis_title_face",   "face",
+  "axis_text_face",    "face",
+  "legend_title_face", "face",
+  "legend_text_face",  "face",
+  "strip_text_face",   "face",
+  "label_text_face",   "face"
+)
+
+# The panel_specs.tsv columns each common setting fills, per plot kind. Euler
+# set names and numbers are text drawn inside a plot, like ggplot2 labels.
+# pheatmap's base size sets its legend text (and, as multiples of it, its
+# title and cell numbers, which the toolkit does not set).
+common_text_columns <- bind_rows(
+  tibble(plot_kind = "ggplot", column_name = common_text_settings$common_setting,
+         common_setting = common_text_settings$common_setting),
+  tribble(
+    ~plot_kind,  ~column_name,          ~common_setting,
+    "euler",     "title_pt",            "title_pt",
+    "euler",     "title_face",          "title_face",
+    "euler",     "euler_label_pt",      "label_text_pt",
+    "euler",     "euler_label_face",    "label_text_face",
+    "euler",     "euler_quantity_pt",   "label_text_pt",
+    "euler",     "euler_quantity_face", "label_text_face",
+    "pheatmap",  "heatmap_font_pt",     "legend_text_pt",
+    "pheatmap",  "heatmap_row_font_pt", "axis_text_pt",
+    "pheatmap",  "heatmap_col_font_pt", "axis_text_pt"
+  )
+)
+
+# The common values set in project_settings.tsv, checked and written the way
+# box notes store them (e.g. "bold italic" -> "bold.italic"): a named
+# character vector, NA where a setting is empty or missing.
+read_common_text_theme <- function(project_settings) {
+  common_values <- map_chr(common_text_settings$common_setting, \(setting_name) {
+    written_value <- project_settings[[setting_name]]
+    if (is.null(written_value) || is.na(written_value) || str_trim(written_value) == "") {
+      return(NA_character_)
+    }
+    value_type <- common_text_settings$value_type[common_text_settings$common_setting == setting_name]
+    parsed_value <- parse_setting_value(written_value, value_type)
+    if (!is.na(parsed_value$problem)) {
+      stop("project_settings.tsv, common text setting ", setting_name, ": ", parsed_value$problem, call. = FALSE)
+    }
+    parsed_value$value
+  })
+  set_names(common_values, common_text_settings$common_setting)
+}
+
+# Reads the common text theme of a project, or an empty one when the project
+# has no project_settings.tsv (e.g. a table checked outside a project).
+read_project_common_text_theme <- function(assembly_directory) {
+  project_settings_path <- file.path(assembly_directory, "settings", "project_settings.tsv")
+  project_settings <- if (file.exists(project_settings_path)) read_project_settings(project_settings_path) else list()
+  read_common_text_theme(project_settings)
+}
+
+# The common value for one panel_specs.tsv column of a plot kind (NA if none).
+common_value_for_column <- function(common_text_theme, plot_kind, column_name) {
+  common_setting <- common_text_columns$common_setting[common_text_columns$plot_kind == plot_kind &
+                                                         common_text_columns$column_name == column_name]
+  if (length(common_setting) == 0) {
+    return(NA_character_)
+  }
+  unname(common_text_theme[[common_setting]])
+}
+
+# The table the placeholders draw with: every empty text cell takes the common
+# value for its plot kind. Only for drawing; never written to panel_specs.tsv.
+apply_common_text_theme <- function(panel_specs, common_text_theme) {
+  plot_kinds <- coalesce(na_if(panel_specs$plot_kind, ""), "ggplot")
+  for (mapping_index in seq_len(nrow(common_text_columns))) {
+    common_value <- common_text_theme[[common_text_columns$common_setting[mapping_index]]]
+    if (is.na(common_value)) next
+    column_name <- common_text_columns$column_name[mapping_index]
+    is_empty <- is.na(panel_specs[[column_name]]) | panel_specs[[column_name]] == ""
+    panel_specs[[column_name]][plot_kinds == common_text_columns$plot_kind[mapping_index] & is_empty] <- common_value
   }
   panel_specs
 }
